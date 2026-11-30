@@ -24,7 +24,15 @@ commit). If nothing changed, nothing is pushed. No tag, package or release is ma
 A branch that conflicts is left out and gets an issue here; the issue closes on the next clean
 build. A branch upstream has already merged adds nothing and can be deleted.
 
-To rebuild right after a push instead of waiting for the hour:
+GitHub cannot start the workflow on a push to a `feat/*` or `fix/*` branch, because the workflow
+file is not on those branches. A git hook does it from the clone instead: install it once and every
+push of such a branch to the fork starts a rebuild.
+
+```
+git show origin/fork-ci:.github/scripts/pre-push > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
+```
+
+To start a rebuild by hand:
 
 ```
 gh workflow run build-branch.yml --repo bmfurtado/DaylightUI

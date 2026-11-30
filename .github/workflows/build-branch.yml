@@ -16,7 +16,8 @@ name: Build branch (upstream tag + feat/fix branches)
 # but this tooling. That keeps `main` identical to upstream, so branches cut
 # from it never carry fork-only commits into a pull request. It also means a
 # push to a feat/fix branch cannot trigger this workflow (the file is not on
-# those branches): the hourly run picks pushes up, or run it by hand with
+# those branches): the pre-push hook in .github/scripts starts it from the
+# clone, the hourly run is the fallback, or run it by hand with
 #   gh workflow run build-branch.yml
 
 on:
