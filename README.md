@@ -16,18 +16,18 @@ This branch (`fork-ci`) holds only the fork's own automation, none of DaylightUI
 
 ## How the build branch is kept
 
-The workflow polls every five minutes. It looks up the newest upstream `vX.Y.Z` tag and the head
-of each `feat/*` and `fix/*` branch, and compares them with what `build` was last made from (each
-build commit records it). If they match it stops within seconds. Otherwise it merges each branch
-onto the tag and adds the result to `build` as one new snapshot commit, whose message lists the base
-tag and each branch with its commit. So a new upstream release, a push to one of the branches, a new
-branch and a deleted branch all rebuild `build` within a few minutes (GitHub can start scheduled
-runs late when it is busy). No tag, package or release is made.
+Once a day (09:17 UTC) the workflow looks up the newest upstream `vX.Y.Z` tag and the head of each
+`feat/*` and `fix/*` branch, and compares them with what `build` was last made from (each build
+commit records it). If they match it stops within seconds. Otherwise it merges each branch onto the
+tag and adds the result to `build` as one new snapshot commit, whose message lists the base tag and
+each branch with its commit. Deleting a `feat/*` or `fix/*` branch rebuilds right away. No tag,
+package or release is made.
 
 A branch that conflicts is left out and gets an issue here; the issue closes on the next clean
 build. A branch upstream has already merged adds nothing and can be deleted.
 
-To rebuild without waiting for the next poll:
+To integrate now instead of waiting for the daily run (after pushing a branch, or when a new
+upstream version is out):
 
 ```
 gh workflow run build-branch.yml --repo bmfurtado/DaylightUI
@@ -40,3 +40,5 @@ To try the merge locally without pushing anything (from a clone with `origin` an
 ```
 git show origin/fork-ci:.github/scripts/build-branch.sh | bash
 ```
+
+[`AGENTS.md`](AGENTS.md) has the full setup and the day-to-day steps.

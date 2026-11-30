@@ -46,8 +46,7 @@ fi
 
 # What the build is made from: the base and the head of every feat/fix
 # branch. Each build commit records it, so a run that finds the same inputs
-# stops here, before downloading anything. That is what makes it cheap to
-# poll every few minutes.
+# stops here, before downloading anything.
 inputs=$( {
   git ls-remote "$UPSTREAM" "refs/tags/$BASE" "refs/heads/$BASE"
   git ls-remote "$ORIGIN" 'refs/heads/feat/*' 'refs/heads/fix/*' | sort -k2

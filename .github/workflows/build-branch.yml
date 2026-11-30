@@ -17,15 +17,18 @@ name: Build branch (upstream tag + feat/fix branches)
 # from it never carry fork-only commits into a pull request. It also means a
 # push to a feat/fix branch cannot trigger this workflow (GitHub only runs a
 # push workflow whose file is on the pushed branch), and nothing can react to
-# a tag in someone else's repository. So the workflow polls: every five
-# minutes it compares the newest upstream tag and the heads of the feat/fix
-# branches with what the build branch was last made from, and stops within
-# seconds when they match. To skip the wait:
+# a tag in someone else's repository. So the workflow runs once a day: it
+# compares the newest upstream tag and the heads of the feat/fix branches with
+# what the build branch was last made from, and stops within seconds when they
+# match. To integrate now instead of waiting for the daily run:
 #   gh workflow run build-branch.yml
+#
+# AGENTS.md on this branch describes the whole setup and the day-to-day steps.
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    # Once a day, 09:17 UTC.
+    - cron: '17 9 * * *'
   delete:
   workflow_dispatch:
     inputs:
