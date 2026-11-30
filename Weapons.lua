@@ -79,3 +79,4 @@ function Weapons.Name(invSlot)
     end
     return nil
 end
+-- hook test
