@@ -1,0 +1,1420 @@
+-- The first half of tools/snap.py. It opens a Daylight UI window in the fake game,
+-- lets every fade and glide finish, and writes what's on screen (each shown frame,
+-- texture and text: anchors, size, scale, alpha, colors, texture files, text and
+-- font) to tests/snaps/<name>.json. snap.py lays it out the way the client does
+-- and draws it. Run snap.py, not this.
+--   luajit tools/snap.lua <recipe> [arg]       a recipe below
+--   luajit tools/snap.lua --file my.lua [arg]  your own: the file returns
+--       { before = fn() (optional, before load), open = fn(DUI, arg) -> frame to crop to (optional),
+--         play = fn(DUI, arg) (optional: something to do once it's open, for --gif) }
+-- With SNAP_GIF=<folder> (snap.py --gif) it instead writes every step of the
+-- opening (and of play) as <folder>/0001.json..., and snap.py draws each into a GIF.
+
+package.path = "tests/?.lua;" .. package.path
+T = T or {}   -- tests/stub.lua reads the test helpers' table
+local stub = require("stub")
+
+local ALL = { module = true, actionbars = true, buffs = true, skins = true, bags = true, nameplates = true,
+              tooltip = true, procs = true, qol = true, chat = true, infopanel = true, quests = true, auctionhouse = true }
+
+-- Each recipe: before (the test world, optional), open(DUI, arg) -> the frame to crop to (nil = the whole screen).
+-- For --gif, optional film = { open = s, play = s }: how long each part is filmed (1.2 s each by default).
+local RECIPES = {
+    ui = { about = "the screen after login: unit frames, bars, panel, chat", open = function() end },
+    raidpets = { about = "test mode's raid of 20 with the pets on [left|free: that spot] [wide: pets 20 px wider, 6 shorter]", open = function(DUI, arg)
+        local ns = DUI:GetModule("UnitFrames").ns
+        DUI:Set("UnitFrames", "raid.pets.show", true)
+        if arg == "left" or arg == "free" then DUI:Set("UnitFrames", "raid.pets.at", arg) end
+        if arg == "wide" then
+            DUI:Set("UnitFrames", "raid.pets.extraWidth", 20)
+            DUI:Set("UnitFrames", "raid.pets.extraHeight", -6)
+        end
+        stub.RunTimers()
+        ns.Raid.SetEditing(20)
+        DUI.SetTestSolo({ "raid" })
+        stub.RunTimers()
+        -- Cropped to the raid and its pets together.
+        local box = CreateFrame("Frame", nil, UIParent)
+        local raid, pets = ns.Raid.holder, ns.RaidPets.holder
+        local first, last = raid, pets
+        if arg == "left" then first, last = pets, raid end
+        box:SetPoint("TOPLEFT", first, "TOPLEFT", -20, 20)
+        box:SetPoint("RIGHT", last, "RIGHT", 20, 0)
+        box:SetPoint("BOTTOM", raid, "BOTTOM", 0, -20)
+        if arg == "free" then return nil end
+        return box
+    end },
+    fight = { about = "in a fight with a target: everything awake [thin|thick: that portrait ring, no middle line]", open = function(DUI, ring)
+        if ring == "thin" or ring == "thick" then
+            DUI:Set("UnitFrames", "portraits.ringWidth", ring)
+            DUI:Set("UnitFrames", "portraits.ringLine", false)
+        end
+        stub.units.target = { name = "Defias Thug", health = 640, maxHealth = 1000, reaction = 2, level = 20,
+                              class = "WARRIOR", power = 40, maxPower = 100 }
+        stub.FireEvent("PLAYER_TARGET_CHANGED")
+        stub.EnterCombat()
+    end },
+    ends = { about = "player and target in a fight with a heal and a shield, each end picked: [left,right] each straight|slash|backslash (default slash,backslash), [raid] for raid tiles", open = function(DUI, arg)
+        local l, r, what = string.match(arg or "", "^(%a*),?(%a*),?(%a*)$")
+        l = (l ~= "" and l) or "slash"
+        r = (r ~= "" and r) or "backslash"
+        local S = DUI.Style
+        -- The player's inner end is its right, the target's its left.
+        local function ends(frame, inner)
+            local lOn, lFlip = S.EndFromGlyph("left", l)
+            local rOn, rFlip = S.EndFromGlyph("right", r)
+            local innerOn, innerFlip = rOn, rFlip
+            local outerOn, outerFlip = lOn, lFlip
+            if inner == "left" then innerOn, innerFlip, outerOn, outerFlip = lOn, lFlip, rOn, rFlip end
+            DUI:Set("UnitFrames", frame .. ".portrait", "none")
+            DUI:Set("UnitFrames", frame .. ".slant", innerOn)
+            DUI:Set("UnitFrames", frame .. ".slantUnder", innerFlip)
+            DUI:Set("UnitFrames", frame .. ".slantOuter", outerOn)
+            DUI:Set("UnitFrames", frame .. ".slantUnderOuter", outerFlip)
+        end
+        ends("player", "right")
+        ends("target", "left")
+        if what == "raid" then
+            ends("raid", "right")
+            DUI.SetTestMode(true)
+            return
+        end
+        stub.units.player.health, stub.units.player.maxHealth = 540, 1000
+        stub.units.player.incoming, stub.units.player.absorbs = 150, 120
+        stub.units.target = { name = "Defias Thug", health = 640, maxHealth = 1000, reaction = 2, level = 20,
+                              class = "WARRIOR", power = 40, maxPower = 100, incoming = 100, absorbs = 80 }
+        stub.FireEvent("PLAYER_TARGET_CHANGED")
+        stub.EnterCombat()
+        stub.FireEvent("UNIT_HEALTH", "player")
+        stub.units.player.cast = { name = "Fireball", notInterruptible = false, duration = stub.Duration(3) }
+        stub.FireEvent("UNIT_SPELLCAST_START", "player")
+        stub.RunTimers()
+    end },
+    portraits = { about ="player and target in a fight, Socket: [round|square|angled|classic|free][,border px][,light]", open = function(DUI, arg)
+        local how, px, ring, nolevel, grad = string.match(arg or "", "^(%a*),?(%d*),?(%a*),?(%a*),?(%a*)$")
+        if grad == "grad" then
+            DUI:Set("general", "accent", "gradient")
+            DUI:Set("general", "gradientBorder", true)
+        end
+        if px ~= "" then DUI:Set("general", "borderPx", tonumber(px)) end
+        if ring ~= "" then
+            DUI:Set("UnitFrames", "player.portraitRing", ring)
+            DUI:Set("UnitFrames", "target.portraitRing", ring)
+        end
+        DUI:Set("UnitFrames", "player.showLevel", nolevel ~= "nolevel")
+        for _, id in ipairs({ "player", "target" }) do
+            if how == "square" or how == "angled" then DUI:Set("UnitFrames", id .. ".portraitShape", how) end
+            if how == "classic" then DUI:Set("UnitFrames", id .. ".portraitLook", "classic") end
+            if how == "free" then DUI:Set("UnitFrames", id .. ".portraitAt", "free") end
+        end
+        stub.units.target = { name = "Defias Thug", health = 640, maxHealth = 1000, reaction = 2, level = 20,
+                              class = "WARRIOR", power = 40, maxPower = 100, classification = how == "classic" and "elite" or nil }
+        stub.FireEvent("PLAYER_TARGET_CHANGED")
+        stub.EnterCombat()
+    end },
+    portraitlooks = { about = "player and target faces, square portraits in a fight: [classic|socket],[normal|hairline|none],[square|wide|tall]", open = function(DUI, arg)
+        local look, width, box = string.match(arg or "", "^(%a*),?(%a*),?(%a*)$")
+        for _, id in ipairs({ "player", "target" }) do
+            DUI:Set("UnitFrames", id .. ".portrait", "2d")
+            DUI:Set("UnitFrames", id .. ".portraitShape", "square")
+            DUI:Set("UnitFrames", id .. ".portraitLook", look ~= "" and look or "classic")
+            DUI:Set("UnitFrames", id .. ".portraitRingWidth", width ~= "" and width or "hairline")
+            DUI:Set("UnitFrames", id .. ".portraitBox", box ~= "" and box or "wide")
+        end
+        stub.units.target = { name = "Defias Thug", health = 640, maxHealth = 1000, reaction = 2, level = 20,
+                              class = "WARRIOR", power = 40, maxPower = 100 }
+        stub.FireEvent("PLAYER_TARGET_CHANGED")
+        stub.EnterCombat()
+        stub.UnitWatch()
+        stub.RunTimers()
+        local frames = DUI:GetModule("UnitFrames").ns.frames
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetPoint("TOPLEFT", frames.player, "TOPLEFT", -70, 50)
+        box:SetPoint("BOTTOMRIGHT", frames.target, "BOTTOMRIGHT", 70, -40)
+        return box
+    end },
+    elitebare = { about = "an elite target with no portrait and the name on the bar, marked, in a fight with aggro [party: in a group, threat % tag up] [nolevel: no level badge]", open = function(DUI, arg)
+        DUI:Set("UnitFrames", "target.portrait", "none")
+        DUI:Set("UnitFrames", "target.nameOnBar", true)
+        if arg == "nolevel" then DUI:Set("UnitFrames", "target.showLevel", false) end
+        if arg == "party" then stub.SetGroup(true, false, 2); stub.units.party1 = { name = "Brin", isPlayer = true, class = "PRIEST" } end
+        stub.units.target = { name = "Torol Sadeas", health = 900, maxHealth = 1000, reaction = 2, level = 62,
+                              class = "WARLOCK", power = 40, maxPower = 100, classification = "elite", raidTarget = 8,
+                              threat = 3, threatPct = 100, combat = true }
+        stub.FireEvent("PLAYER_TARGET_CHANGED")
+        stub.EnterCombat()
+        stub.UnitWatch()
+        stub.FireEvent("UNIT_THREAT_SITUATION_UPDATE", "player")
+        stub.RunTimers()
+        -- Crop with room round the frame, so pieces past its edges show.
+        local t = DUI:GetModule("UnitFrames").ns.frames.target
+        -- The fake game never runs OnSizeChanged, which sizes the badge's art.
+        t.crest:GetScript("OnSizeChanged")(t.crest, t.crest:GetWidth())
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetPoint("TOPLEFT", t, "TOPLEFT", -60, 60)
+        box:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 60, -40)
+        return box
+    end },
+    portraitask = { about = "the New portrait mode question a returning player sees", before = function()
+        _G.DaylightUIDB = { version = "1.9.6", notesSeen = "1.9.6", installerSeen = true,
+            profileData = { ["DPS/Tank"] = { general = {}, positions = {}, modules = { UnitFrames = { groupFrames = 20 } } } } }
+    end, open = function(DUI)
+        -- It opens by itself a few seconds after login: answer anything before it.
+        for _ = 1, 5 do
+            local asking = DUI.Widgets.Asking()
+            if not asking or asking.key == "portraitLook" then break end
+            stub.Answer(false)
+        end
+        DUI:GetModule("UnitFrames").ns.Socket.Ask()
+        return _G.DaylightUIAsk
+    end },
+    midcast = { about = "the player's cast bar between the frames, the swing timers fanning out under it", open = function(DUI)
+        DUI:Set("UnitFrames", "playerCastbar.at", "middle")
+        stub.RunTimers()
+        DUI.SetTestMode(true)
+        stub.RunTimers()
+    end },
+    druidbars = { about = "a druid's form bars by the player frame, a cast up: [under|over|pills][,cat|bear] (default under, caster form)", before = function()
+        stub.units.player = { name = "Tester", isPlayer = true, class = "DRUID", powerType = 0, powerToken = "MANA",
+                              mana = 640, maxMana = 1000, power = 0, maxPower = 100, health = 800, maxHealth = 1000 }
+        stub.knownSpells[5487], stub.knownSpells[768] = true, true
+        stub.units.pet = nil
+    end, open = function(DUI, arg)
+        local layout, form = (arg or ""):match("^([^,]*),?(.*)$")
+        if layout ~= "" then DUI:Set("UnitFrames", "druid.layout", layout) end
+        DUI:Set("UnitFrames", "druid.furor", 3)
+        if form == "noswing" then DUI:Set("UnitFrames", "swing.enabled", false); form = "" end
+        if form == "off" then DUI:Set("UnitFrames", "druid.enabled", false); form = "" end
+        stub.RunTimers()
+        local ns = DUI:GetModule("UnitFrames").ns
+        -- Left Cat Form with 70 energy 3 s ago: 42 + 18 = 60 back, the clock still climbing.
+        local st = ns.DruidBars.state
+        st.energy = { base = 70, accrued = 3, since = GetTime() }
+        ns.DruidBars.Values(true)
+        if form == "cat" or form == "bear" then
+            stub.units.player.powerType = form == "cat" and 3 or 1
+            stub.units.player.powerToken = form == "cat" and "ENERGY" or "RAGE"
+            stub.units.player.power = form == "cat" and 80 or 25
+            stub.FireEvent("UNIT_DISPLAYPOWER", "player")
+        end
+        stub.units.player.cast = { name = "Regrowth", notInterruptible = false, duration = stub.Duration(2) }
+        stub.FireEvent("UNIT_SPELLCAST_START", "player")
+        stub.RunTimers()
+        local box = CreateFrame("Frame", nil, UIParent)
+        -- A druid has no pet: the fake game's pet frame stays out of the picture.
+        if ns.frames.pet then ns.frames.pet:Hide() end
+        box:SetPoint("TOPLEFT", ns.frames.player, "TOPLEFT", -80, 70)
+        box:SetPoint("BOTTOMRIGHT", ns.frames.player, "BOTTOMRIGHT", 40, -90)
+        return box
+    end },
+    padhud = { about = "the game's controller bars in the Daylight look [held: the left trigger's bar grown]", open = function(DUI, mode)
+        _G.GamepadMode = { FrameControlsManager = { FrameShown = function() end, FrameHidden = function() end } }
+        _G.InputUtil = { IsGamepadUIEnabled = function() return true end }
+        local main = require("fake_padbars").Install()
+        local slot = 0
+        for _, bar in pairs(main.PageUnit.actionBars) do
+            for i, b in ipairs(bar.actionButtons) do
+                slot = slot + 1
+                b.action = 300 + slot
+                if i % 3 ~= 0 then
+                    b.icon:SetTexture(135808 + slot)
+                    stub.slots[b.action] = { texture = 135808 + slot }
+                end
+            end
+        end
+        DUI.Fire("PadChanged")
+        stub.RunTimers()
+        if mode == "held" then GamepadActionBarStyleUtil.ApplyExpandedActionBarStyle(main.PageUnit.actionBars.leftBar) end
+        return main
+    end },
+    panel = { about = "the info panel: meter and threat meter out [left: moved to the top-left, so they come out of its right side]", open = function(DUI, side)
+        DUI:Set("InfoPanel", "meter.enabled", true)
+        if side == "left" then
+            DUI.DB.Positions().infopanel = { -600, 250 }
+            DUI.Movers.Apply("infopanel")
+        end
+        DUI.SetTestSolo({ "meter", "threat", "datatexts" })
+        DUI.SetTestMode(true)
+    end },
+    meters = { about = "the meters: the panel's, a healing window, a threat window and the threat meter beside the panel", open = function(DUI)
+        DUI:Set("InfoPanel", "meter.enabled", true)
+        local W = DUI:GetModule("InfoPanel").ns.Windows
+        W.Add("healing")
+        W.Add("threat")
+        local s = W.Add("summary")
+        DUI.DB.Positions()["infopanel.meter." .. s] = { -200, 0 }
+        DUI.SetTestSolo({ "meter", "threat", "meters", "datatexts" })
+        DUI.SetTestMode(true)
+    end },
+    meterhover = { about = "the panel meter with its header on mouseover: the mouse comes onto it (--gif)", open = function(DUI)
+        DUI:Set("InfoPanel", "meter.enabled", true)
+        DUI:Set("InfoPanel", "meter.header", "hover")
+        DUI.SetTestSolo({ "meter" })
+        DUI.SetTestMode(true)
+        return _G.DaylightUIInfoPanel
+    end, play = function(DUI)
+        local area = DUI:GetModule("InfoPanel").ns.Panel.meterArea
+        area.IsMouseOver = function() return true end
+        area:GetScript("OnEnter")(area)
+    end },
+    breakdown = { about = "the breakdown window: a click on the meter's first player [targets: its Targets tab]", open = function(DUI, tab)
+        DUI:Set("InfoPanel", "meter.enabled", true)
+        DUI.SetTestSolo({ "meter" })
+        DUI.SetTestMode(true)
+        local ns = DUI:GetModule("InfoPanel").ns
+        ns.Meter.Draw()
+        ns.BreakdownWindow.Open(ns.Meter, ns.Meter.rows[1].src)
+        if tab then ns.BreakdownWindow.Show(tab) end
+    end },
+    databar = { about = "the data bar along the bottom of the screen [new: combat and volume in it] [ammo: ammo and shards in it]", open = function(DUI, arg)
+        DUI:Set("InfoPanel", "databar.enabled", true)
+        if arg == "new" then
+            DUI:Set("InfoPanel", "databar.left4", "combat")
+            DUI:Set("InfoPanel", "databar.right4", "volume")
+            DUI:Set("InfoPanel", "databar.left3", "ilvl")
+            DUI:Set("InfoPanel", "databar.left1", "hearth")
+            DUI:Set("InfoPanel", "databar.right1", "professions")
+            DUI:Set("InfoPanel", "databar.right3", "played")
+        elseif arg == "ammo" then
+            DUI:Set("InfoPanel", "databar.right3", "ammo")
+            DUI:Set("InfoPanel", "databar.right4", "shards")
+        end
+        DUI.SetTestSolo({ "datatexts" })
+        DUI.SetTestMode(true)
+    end },
+    campfire = { about = "sitting by a campfire: the seconds left", open = function()
+        stub.SetAuras("player", "HELPFUL", { { spellId = 1229739, name = "Welcoming Campfire",
+            expirationTime = GetTime() + 60, duration = 60 } })
+        stub.FireEvent("UNIT_AURA", "player")
+    end },
+    guide = { about = "the setup guide, as a new character meets it [picked|mine|keep: the opening with a card picked] [q:<id>|finish|full]", guide = true, settle = 3.5,
+        open = function(DUI, page)
+            local I = DUI.Installer
+            if page == "keep" then
+                -- A set-up character's run: Keep my setup first, picked.
+                I.Mark("skipped")
+                DUI.InstallerUI.QuietHide()
+                I.flow = nil
+            end
+            if not (DUI.InstallerUI.IsShown() and I.flow) then I.Show() end
+            stub.RunTimers()
+            local w = I.pages and I.pages.welcome
+            if page == "picked" and w then w.Pick("DPS/Tank", true)
+            elseif page == "mine" and w then w.Pick("mine", true)
+            elseif page == "finish" then
+                -- After Make it mine with three picks changed, as the reference shows.
+                I.Start("tour")
+                I.Pick(I.QuestionById("accent"), "gradient")
+                I.Pick(I.QuestionById("font"), "russo")
+                I.Pick(I.QuestionById("bars"), "sides")
+                I.ToFinish()
+                -- The fake game has no Edit Mode layouts to write: show it as saved.
+                if not I.flow.finished then
+                    I.flow.finished, I.flow.reload = true, true
+                    I.pages.finish.Refresh()
+                end
+            elseif page == "full" then
+                -- Finish found the game's 5 account layouts taken: the list to delete one from.
+                I.Start("tour")
+                I.ToFinish()
+                local E = DUI.EditMode
+                E.MaxLayouts = function() return 5 end
+                E.AccountLayouts = function() return {
+                    { name = "DaylightUI - Old Raid", index = 3, leftover = true },
+                    { name = "DaylightUI - DPS/Tank", index = 4, profile = "DPS/Tank" },
+                    { name = "Arena", index = 5, active = true },
+                    { name = "Questing", index = 6 },
+                    { name = "DaylightUI - Tank 2", index = 7, leftover = true } } end
+                I.flow.finished, I.flow.full = false, true
+                I.pages.finish.Refresh()
+                I.pages.finish.Play()
+            elseif page and page:find("^q") then
+                -- q:<question id>, e.g. q:font; q:clash is Plater on beside the nameplates.
+                local id = page:match("^q:(.+)") or "role"
+                if id == "clash" then
+                    stub.installedAddOns = stub.installedAddOns or {}
+                    stub.installedAddOns.DaylightUI_Nameplates, stub.installedAddOns.Plater = true, true
+                    stub.loadedAddOns.Plater, stub.loadedAddOns.DaylightUI_Nameplates = true, true
+                    id = "clash:Plater"
+                end
+                I.Start("tour")
+                I.Go("q:" .. id)
+            elseif page == "plugin" then
+                -- A plugin's own page (API AddSetupStep) in the walk, after the questions.
+                DUI.API.For("Angler").AddSetupStep({ id = "look", title = "Angler", desc = "How the fishing bar looks.",
+                    text = "Angler adds a fishing bar and a log of what you caught.",
+                    buttons = { { text = "Set up chat", main = true, onClick = function() return "Chat set up" end } },
+                    groups = { { label = "Size", rows = { { "general", "scale" } } } } })
+                I.Start("tour")
+                I.Go("Angler:look")
+            end
+            stub.RunTimers()
+            return _G.DaylightUIInstaller
+        end },
+    duel = { about = "the setup guide's question page with plain panels as pictures [number of choices]", guide = true, settle = 3,
+        open = function(DUI, n)
+            n = tonumber(n) or 3
+            local I, UI = DUI.Installer, DUI.InstallerUI
+            if not (UI.IsShown() and I.flow) then I.Show() end
+            local page = DUI.InstallerDuel.New(UI.Body())
+            local names = { "One row", "Two rows", "Two rows and side bars", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten" }
+            local q = { part = "Action bars", ask = "How many bars on screen?",
+                what = "Your spells and abilities sit on these. You can add or move bars later.",
+                step = 6, total = 14, nextText = "Next", current = n >= 5 and "c1" or "c2", choices = {}, finish = function() end }
+            for i = 1, n do
+                q.choices[i] = { key = "c" .. i, name = names[i], line = "A line for this one.", tag = i == 2 and "Daylight's pick" or nil,
+                    picture = function(parent, w)
+                        local f = CreateFrame("Frame", nil, parent); f:SetSize(w, w * 0.5625)
+                        local t = f:CreateTexture(nil, "ARTWORK"); t:SetAllPoints(f); t:SetColorTexture(0.25, 0.3, 0.45, 1)
+                        return f
+                    end,
+                    closed = function(parent)
+                        local f = CreateFrame("Frame", nil, parent); f:SetSize(14, 150)
+                        local t = f:CreateTexture(nil, "ARTWORK"); t:SetAllPoints(f); t:SetColorTexture(0.6, 0.45, 0.3, 1)
+                        return f
+                    end }
+            end
+            page.Set(q)
+            UI.SetPage(page, { bare = true, still = true, veil = true })
+            page.Play()
+            return _G.DaylightUIInstaller
+        end },
+    welcome = { about = "the 2.0 welcome's news slide, as a returning player meets it", open = function(DUI)
+        DUI.Welcome.Show(); stub.RunTimers(); return _G.DaylightUIInstaller
+    end },
+    screen = { about = "the setup guide's small screen, 440 wide [healer|immersive|blueprint|calm|float|sides|middle]", guide = true,
+        open = function(DUI, arg)
+            local f = CreateFrame("Frame", nil, UIParent)
+            f:SetSize(480, 288); f:SetPoint("CENTER"); f:SetFrameStrata("DIALOG")
+            local bg = f:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(f); bg:SetColorTexture(0.08, 0.08, 0.09, 1)
+            local s = DUI.InstallerScreen.New(f, 440); s:SetPoint("CENTER")
+            local roles = { healer = "Healer", immersive = "Immersive Preset", blueprint = "blueprint" }
+            local state = { role = roles[arg] or "DPS/Tank", fight = true }
+            if arg == "calm" or arg == "float" then state.calm, state.fight = arg, false end
+            if arg == "immersive" then state.fight = false end
+            if arg == "sides" then state.bars = "sides" end
+            if arg == "middle" then state.cast = "middle" end
+            s.Set(state, true)
+            return f
+        end },
+    ccalert = { about = "the crowd control alert [secret: as under restrictions]", world = "locworld",
+        before = function(LW) LW.Install() end, open = function(_, kind, LW)
+            local dur = { "a duration object" }
+            local v = kind == "secret" and stub.Secret or function(x) return x end
+            stub.RunTimers()
+            LW.Land(_G.LossOfControlFrame, v(LOSS_OF_CONTROL_DISPLAY_STUN), v(135860), v("4.2"), 2, dur)
+            local h = _G.LossOfControlFrame
+            return h
+        end },
+    loot = { about = "the loot window on a corpse [long: enough to scroll]", world = "lootworld",
+        before = function(LW) LW.Install() end, open = function(_, kind, LW)
+            stub.RunTimers()
+            local slots = LW.Corpse()
+            if kind == "long" then
+                slots[#slots + 1] = { name = "Blood-Soaked Legplates of the Forgotten King", link = "item:2", quality = 3, icon = 134584 }
+                slots[#slots + 1] = { name = "Bent Spoon", quality = 0, icon = 133747 }
+            end
+            LW.Open(_G.LootFrame, slots)
+            stub.RunTimers()
+            return _G.LootFrame
+        end, play = function(_, _, LW) LW.Take(_G.LootFrame, 3) end },
+    cdm = { about = "the Cooldown Manager layout editor with a spell's card [look|show|chain]", open = function(DUI, tab)
+        local AB = stub.actionbars
+        local D, Ed = AB.CdmData, AB.CdmEditor
+        Ed.Open(DUI.DB.SpecGroup())
+        local set = D.Current()
+        D.AddChain(set, { 11, 12, 13 }, "icon", -60, -100)
+        Ed.Select(12)
+        if tab then AB.CdmCard.SetTab(tab) end
+        return _G.DaylightUICdmEditor
+    end },
+    unlockbar = { about = "unlock mode's bar at the top of the screen (Lock, snaps, Areas, Cooldown Manager, Hide)", open = function(DUI)
+        DUI.Movers.Unlock()
+        stub.RunTimers()
+        return DUI.Movers.LockButton().bar
+    end },
+    platepower = { about = "the nameplates' Health & Names page with the power bar on, zoomed in [friendly: the Friendly page]", open = function(DUI, which)
+        DUI:Set("Nameplates", "power", true)
+        DUI:Set("Nameplates", "friendly.enabled", true)
+        DUI:Set("Nameplates", "friendly.power", true)
+        stub.RunTimers()
+        stub.nameplates.Sample.zoom = 3     -- big enough to judge a 4 px bar
+        DUI.OptionsPanel.Show(which == "friendly" and "Nameplates.friendly" or "Nameplates.bars")
+        return _G.DaylightUIOptions
+    end },
+    plateclass = { about = "the nameplates' Friendly page with the class icon by the name, zoomed in [after|above: that side of the name] [bar: with the health bar]", open = function(DUI, how)
+        DUI:Set("Nameplates", "friendly.classIcon", (how == "after" or how == "above") and how or "before")
+        DUI:Set("Nameplates", "friendly.enabled", how == "bar")
+        stub.RunTimers()
+        stub.nameplates.Sample.zoom = 3
+        DUI.OptionsPanel.Show("Nameplates.friendly")
+        stub.RunTimers()
+        return _G.DaylightUIOptions
+    end },
+    platecircle = { about = "the nameplates' Target page with the outline light on, zoomed in [a style: comet|breathe|twinkle|shine]", open = function(DUI, style)
+        DUI:Set("Nameplates", "targetLight", style or "circle")
+        stub.RunTimers()
+        stub.nameplates.Sample.zoom = 3
+        DUI.OptionsPanel.Show("Nameplates.target")
+        stub.RunTimers()
+        local d = DUI.Motion.Driver()
+        for _ = 1, 6 do if d then stub.RunOnUpdate(d, 0.1) end end
+        local f = EnumerateFrames()
+        while f do
+            if f:IsVisible() and f.GetScript and f:GetScript("OnUpdate") then stub.RunOnUpdate(f, 0.35) end
+            f = EnumerateFrames(f)
+        end
+        return _G.DaylightUIOptions
+    end },
+    tour = { about = "the tour's card on a stop [ask: the question after setup] [meter|datatexts|buffs|unlock|options]", open = function(DUI, stop)
+        DUI.Installer.Mark("installed")
+        DUI.Installer.MarkSeen()
+        if stop == "ask" then
+            DUI.DB.Character().tourOffer = true
+            DUI.Tour.Offer()
+            return
+        end
+        DUI.Tour.Start()
+        stub.RunTimers()
+        for _ = 1, 8 do
+            if not stop or DUI.Tour.StepId() == stop then break end
+            DUI.Tour.Next()
+            stub.RunTimers()
+        end
+    end },
+    options = { about = "the options window [page id[:tab[:meter window id]]]", open = function(DUI, page)
+        local id, tab, pick = string.match(page or "", "^([^:]*):?([^:]*):?(.*)$")
+        if pick ~= "" and id == "InfoPanel.meter" then DUI:GetModule("InfoPanel").ns.MeterOptions.Pick(pick) end
+        DUI.OptionsPanel.Show(id ~= "" and id or page)
+        if tab ~= "" then DUI.OptionsPanel.SetTab(tab) end
+        return _G.DaylightUIOptions
+    end },
+    hekili = { about = "Hekili's Classic row and Timeline in the action bar look (a fake Hekili)", world = "hekiliworld",
+        before = function(HW) HW.Install({ main = "classic", tl = "timeline" }) end, open = function(_, _, HW)
+        local s = require("stub")
+        local main, tl = _G.HekiliDisplaymain, _G.HekiliDisplaytl
+        main:ClearAllPoints()
+        main:SetPoint("BOTTOMLEFT", UIParent, "CENTER", -160, 20)
+        tl:ClearAllPoints()
+        tl:SetPoint("TOPLEFT", UIParent, "CENTER", -160, -20)
+        local icons = { 132355, 132369, 132340, 136012, 132333 }
+        for i, b in ipairs(main.Buttons) do b.Texture:SetTexture(icons[i]) end
+        for i, b in ipairs(tl.Buttons) do b.Texture:SetTexture(icons[i]); b.Eta:SetText(i == 1 and "1.2" or i == 2 and "2.7" or "") end
+        HW.Publish("tl", icons[1])
+        s.RunTimers()
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetPoint("TOPLEFT", main, "TOPLEFT", -20, 20)
+        box:SetPoint("BOTTOMRIGHT", tl, "BOTTOMRIGHT", 20, -20)
+        return box
+    end },
+    book = { about = "the spellbook [spells|talents] [fight: opened by P in a fight, its cast layer on]", world = "bookworld", before = function(BW)
+        BW.world({})()
+        DaylightUIDB = { profileData = { ["DPS/Tank"] = { modules = { Book = { enabled = true } } } } }
+    end, open = function(_, tab, BW)
+        if tab == "fight" then
+            require("stub").EnterCombat()
+            BW.Key("P")
+            return _G.DaylightUIBook
+        end
+        BW.Open(tab == "talents" and BW.TALENTS or BW.SPELLBOOK)
+        return _G.DaylightUIBook
+    end },
+    craft = { about = "the profession window on Tailoring", world = "craftworld", before = function(PW)
+        PW.world({})()
+    end, open = function(_, _, PW)
+        PW.Open(197)
+        for _ = 1, 20 do
+            require("stub").RunTimers()
+            DaylightUI.Win.Followers.Tick()
+            local d = DaylightUI.Win.Feel.Driver()
+            if d then require("stub").RunOnUpdate(d, 1 / 30) end
+            local m = DaylightUI.Motion.Driver()
+            if m then require("stub").RunOnUpdate(m, 1 / 30) end
+        end
+        return _G.DaylightUICraft
+    end },
+    character = { about = "the character window [the game's page: ReputationFrame, SkillFrame...]", character = true,
+        world = "charworld", before = function(CW)
+        CW.world({ factions = {
+            CW.faction("Alliance", 0, 0, 0, 0, { isHeader = true }),
+            CW.faction("Stormwind", 5, 3000, 3000, 9000, { isChild = true }),
+            CW.faction("Ironforge", 6, 9000, 9000, 21000, { isChild = true }),
+        } })()
+        local key = "Daylight-" .. tostring(GetRealmName and GetRealmName() or "")   -- charworld's player
+        _G.DaylightUIDB = { characters = { [key] = { install = "installed" } } }
+    end, open = function(DUI, page)
+        ToggleCharacter(page or "PaperDollFrame")
+        stub.character.Follow.Tick()
+        stub.RunTimers()
+        local w = stub.character.window
+        w:ClearAllPoints()   -- it hangs from the parked game window, which has no place here
+        w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        return w
+    end },
+    tracker = { about = "the quest tracker with three quests, one in your party [voice: Spoken on, Play buttons] [scrolled: a long list scrolled down, the header pinned]", world = "questworld",
+        before = function(QW)
+            if arg[2] == "scrolled" then
+                local qs = {}
+                for i = 1, 12 do
+                    qs[i] = QW.quest(i, "The Threat Within, part " .. i, { objs = { { text = "3/8 Abrecaminos Bosque Negro", have = 3, need = 8 } } })
+                end
+                QW.world({ quests = qs })()
+                return
+            end
+            QW.world({ partySize = 2, quests = {
+                QW.quest(1, "Westfall Stew", { objs = { { text = "4/5 Stringy Vulture Meat", have = 4, need = 5 },
+                    { text = "3/6 Goretusk Snout", have = 3, need = 6 } } }),
+                QW.quest(2, "The Defias Brotherhood", { onParty = { "party1" } }),
+                QW.quest(3, "Red Leather Bandanas", { elite = true, objs = { { text = "2/15 Red Leather Bandana", have = 2, need = 15 } } }),
+            } })()
+            if arg[2] == "voice" then
+                _G.Spoken = { RegisterCallback = function() end }
+                _G.VoiceOver = { QuestOverlayUI = { ShowsTrackerButton = function(_, id) return id ~= 3 end,
+                    BindPlayButton = function() end, FollowQueue = function(b) b:SetState(b.questID == 2 and "stop" or "play") end } }
+            end
+        end, open = function(DUI)
+            for _ = 1, 10 do stub.RunTimers() end
+            if arg[2] == "scrolled" then
+                DUI:Set("Quests", "maxHeight", 260)
+                for _ = 1, 5 do stub.RunTimers() end
+                local Tr = stub.quests and stub.quests.Tracker
+                if Tr and Tr.view then
+                    Tr.view:GetScript("OnMouseWheel")(Tr.view, -2)
+                    local d = DUI.Motion.Driver()
+                    for _ = 1, 40 do if d then stub.RunOnUpdate(d, 1 / 60) end end
+                    function Tr.view:IsMouseOver() return true end
+                    Tr.Hovered()
+                    for _ = 1, 40 do if d then stub.RunOnUpdate(d, 1 / 60) end end
+                end
+            end
+            return _G.DaylightUIQuestTracker
+        end },
+    social = { about = "the social window [tab number]", world = "socialworld", before = function(SW)
+        SW.world({})()
+    end, open = function(_, tab, SW)
+        SW.Toggle(tonumber(tab))
+        return _G.DaylightUISocial
+    end },
+    lfg = { about = "the group finder's List yourself [group: leading a party of 3] [find: Find a group] [listed: listed, Find narrowed to it]", world = "lfgworld", before = function(LW)
+        LW.world({})()
+    end, open = function(_, how, LW)
+        local Win = DaylightUI.Win
+        local function settle()
+            for _ = 1, 20 do
+                stub.RunTimers()
+                Win.Followers.Tick()
+                local d = Win.Feel.Driver()
+                if d then stub.RunOnUpdate(d, 1 / 30) end
+                local m = DaylightUI.Motion.Driver()
+                if m then stub.RunOnUpdate(m, 1 / 30) end
+            end
+        end
+        LW.Toggle(1)
+        settle()
+        stub.Key(function() stub.lfg.Window.ShowTab(how == "find" and "find" or "list", true) end)
+        if how == "listed" then
+            local L = stub.lfg.Listing
+            for _, b in ipairs(L.page.stack.used) do
+                if b:IsShown() and b.spec and b.spec.kind == "act" then b:GetScript("OnClick")(b, "LeftButton"); break end
+            end
+            L.PickStyle(1)
+            stub.Key(L.Post)
+        end
+        if how == "group" then
+            LW.Group(3, true)
+            stub.Key(function() _G.UnitSetRole("player", "HEALER") end)
+        end
+        settle()
+        local fr = stub.lfg.Window.frame
+        fr:ClearAllPoints()
+        fr:SetPoint("CENTER", UIParent, "CENTER", 0, 0)   -- it follows the game's window, which has no place here
+        return fr
+    end },
+    bags = { about = "the bag window, narrow [slot size] [plain: header off]", open = function(DUI, size)
+        stub.RunTimers()
+        _G.C_Container = setmetatable({
+            GetContainerNumSlots = function(id) return id == 0 and 20 or 0 end,
+            GetContainerNumFreeSlots = function(id) return id == 0 and 20 or 0, 0 end,
+        }, { __index = function() return function() end end })
+        DUI:Set("Bags", "iconSize", tonumber(size) or 26)
+        DUI:Set("Bags", "columns", 7)
+        if size == "plain" then DUI:Set("Bags", "showHeader", false) end
+        stub.RunTimers()
+        _G.DaylightUIBag:Show()
+        stub.RunTimers()
+        return _G.DaylightUIBag
+    end },
+    whispers = { about = "the whispers window (/dui whispers) with three conversations", open = function(DUI)
+        stub.RunTimers()
+        DUI:Set("Chat", "style", "daylight")
+        stub.RunTimers()
+        local CH = stub.chatModule
+        for _, who in ipairs({ { "Lephoque", "got the key?" }, { "Aelith", "thanks for the run" }, { "Maren", "still on for tonight?" } }) do
+            stub.FireEvent("CHAT_MSG_WHISPER", who[2], who[1], "", "", "", "", 0, 0, "", 0, 1, "Player-1-0001")
+        end
+        CH.Talk.Pin(CH.Talk.Get("w:Lephoque"), true)
+        CH.Hub.Open()
+        return CH.Hub.Frame()
+    end },
+    chat = { about = "the Daylight chat box, its panel showing [voice: the headset icon on]", open = function(DUI, opt)
+        stub.RunTimers()
+        DUI:Set("Chat", "style", "daylight")
+        DUI:Set("Chat", "hides", "never")
+        if opt == "voice" then DUI:Set("Chat", "voiceButton", true) end
+        stub.RunTimers()
+        return _G.DaylightUIChat
+    end },
+    chatfilter = { about = "the chat's Show window (what a tab shows) [tab number]", open = function(_, tab)
+        stub.RunTimers()
+        -- The game's default message colors (the fake game has none).
+        local c = { SAY = { 1, 1, 1 }, WHISPER = { 1, 0.5, 1 }, PARTY = { 0.667, 0.667, 1 },
+            RAID = { 1, 0.498, 0 }, GUILD = { 0.251, 1, 0.251 }, OFFICER = { 0.251, 0.753, 0.251 },
+            CHANNEL = { 1, 0.753, 0.753 }, LOOT = { 0, 0.667, 0 }, COMBAT_XP_GAIN = { 0.435, 0.435, 1 },
+            MONSTER_SAY = { 1, 1, 0.624 }, SYSTEM = { 1, 1, 0 }, YELL = { 1, 0.251, 0.251 },
+            EMOTE = { 1, 0.502, 0.251 }, INSTANCE_CHAT = { 1, 0.498, 0.039 }, RAID_WARNING = { 1, 0.282, 0 },
+            MONEY = { 1, 1, 0 }, COMBAT_FACTION_CHANGE = { 0.502, 0.502, 1 }, SKILL = { 0.333, 0.333, 1 },
+            ACHIEVEMENT = { 1, 1, 0 }, RAID_BOSS_EMOTE = { 1, 0.867, 0 } }
+        _G.ChatTypeInfo = _G.ChatTypeInfo or {}
+        for t, v in pairs(c) do _G.ChatTypeInfo[t] = { r = v[1], g = v[2], b = v[3] } end
+        _G.GetChannelList = function() return 1, "General", false, 2, "Trade", false, 5, "Heroes", false end
+        stub.chatModule.Filter.Open(tonumber(tab) or 2)
+        return _G.DaylightUIChatFilter
+    end },
+    craft = { about = "the profession window on an enchant [pick: no item picked yet]", world = "craftworld",
+        before = function(PW)
+            PW.world({ profs = { { name = "Enchanting", skillLine = 333, icon = 136244, spellID = 7411, rank = 142, max = 225, recipes = {
+                { id = 201, name = "Enchant Bracer - Minor Stamina", cat = 10, difficulty = 1, enchant = true, mats = { { 4306, 3 } }, quality = 1 },
+                { id = 202, name = "Enchant Bracer - Lesser Spirit", cat = 10, difficulty = 2, enchant = true, mats = { { 4306, 2 } }, quality = 1 },
+                { id = 203, name = "Enchant Cloak - Minor Agility", cat = 11, difficulty = 3, enchant = true, mats = { { 2589, 1 } }, quality = 1 },
+            } } } })()
+        end, open = function(DUI, look, PW)
+            PW.EnchantItems({ { guid = "Item-1", name = "Worn Leather Bracers", quality = 1 },
+                { guid = "Item-2", name = "Silver-thread Cuffs", quality = 2 } })
+            PW.SetBag(4306, 24)
+            PW.SetBag(2589, 12)
+            if look ~= "pick" then DUI.Craft.Make.SetTarget("Item-2") end
+            PW.Open(333)
+            for _ = 1, 20 do
+                stub.RunTimers()
+                DUI.Win.Followers.Tick()
+                local d = DUI.Win.Feel.Driver()
+                if d then stub.RunOnUpdate(d, 1 / 30) end
+                local m = DUI.Motion.Driver()
+                if m then stub.RunOnUpdate(m, 1 / 30) end
+            end
+            local w = DUI.Craft.Window.frame
+            w:ClearAllPoints()   -- it hangs from the parked game window, which has no place here
+            w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            return w
+        end },
+    craftview = { about = "someone's linked profession, the small look-only window", world = "craftworld",
+        before = function(PW) PW.world({ linked = true })() end,
+        open = function(DUI, _, PW)
+            PW.state.linkedName, PW.state.linkedSkill = "Barry Maannalaow", 81
+            PW.Open(197)
+            for _ = 1, 20 do
+                stub.RunTimers()
+                DUI.Win.Followers.Tick()
+                local d = DUI.Win.Feel.Driver()
+                if d then stub.RunOnUpdate(d, 1 / 30) end
+                local m = DUI.Motion.Driver()
+                if m then stub.RunOnUpdate(m, 1 / 30) end
+            end
+            local w = DUI.Craft.View.frame
+            w:ClearAllPoints()   -- it hangs from the parked game window, which has no place here
+            w:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            return w
+        end },
+    tooltip = { about = "the main tooltip on an item, Rich [simple: the skinned look] [secret: a line secret, the frame only] [player: a player's card] [pill: a mob in a fight] [compare: the item and what you have on] [spell: a spell's card] [math: the spell with Shift held] [cooldown: the spell cooling down on an action button] [loner: a player with no guild or target] [mob: a creature with a quest] [node: an herb you can pick] [mail: the minimap's mail icon, plain lines] [addons: the item with other addons' lines: prices, a score, quest rows, an unknown addon] [design player|mob|item|spell: the Tooltips page in Design mode]",
+        before = function()
+            _G.SNAP_TIP_POST = {}
+            Enum.TooltipDataType = { Item = 0, Spell = 1, Unit = 2 }
+            _G.TooltipDataProcessor = { AllTypes = "ALL", AddTooltipPostCall = function(kind, fn)
+                SNAP_TIP_POST[kind] = SNAP_TIP_POST[kind] or {}
+                table.insert(SNAP_TIP_POST[kind], fn)
+            end }
+            -- A tooltip's lines as the game keeps them (<name>TextLeft<i>).
+            local function lined(tip)
+                local name = tip:GetName()
+                tip.__n = 0
+                local function line(side, i)
+                    local key = name .. "Text" .. side .. i
+                    if not _G[key] then
+                        local fs = tip:CreateFontString(key)
+                        fs:SetFontObject(_G.GameTooltipText)
+                        if i == 1 and side == "Left" then fs:SetPoint("TOPLEFT", tip, "TOPLEFT", 10, -10)
+                        elseif side == "Left" then fs:SetPoint("TOPLEFT", _G[name .. "TextLeft" .. (i - 1)], "BOTTOMLEFT", 0, -2)
+                        else fs:SetPoint("RIGHT", _G[name .. "TextLeft" .. i], "RIGHT", 40, 0) end
+                        _G[key] = fs
+                    end
+                    return _G[key]
+                end
+                function tip:NumLines() return self.__n end
+                function tip:ClearLines()
+                    for i = 1, self.__n do line("Left", i):SetText(nil); line("Right", i):SetText(nil) end
+                    self.__n = 0
+                end
+                function tip:AddDoubleLine(l, r, lr, lg, lb, rr, rg, rb)
+                    self.__n = self.__n + 1
+                    local left, right = line("Left", self.__n), line("Right", self.__n)
+                    left:SetText(l); left:SetTextColor(lr or 1, lg or 1, lb or 1)
+                    right:SetText(r); right:SetTextColor(rr or 1, rg or 1, rb or 1)
+                end
+                function tip:AddLine(t, r, g, b) self:AddDoubleLine(t, nil, r, g, b) end
+                function tip:SetOwner(owner, anchor)
+                    self.__owner, self.__anchor = owner, anchor
+                    self:ClearLines()
+                    local cleared = self:GetScript("OnTooltipCleared")
+                    if cleared then cleared(self) end
+                end
+                function tip:GetOwner() return self.__owner end
+                function tip:GetAnchorType() return self.__anchor end
+                stub.TooltipSizes(tip)
+                return tip
+            end
+            local tip = CreateFrame("GameTooltip", "GameTooltip", UIParent)
+            tip.NineSlice = CreateFrame("Frame", nil, tip)
+            lined(tip)
+            function tip:GetItem() return nil, "greaves" end
+            tip:SetScript("OnShow", function(self) self:ClearPadding() end)
+            tip:Hide()
+            tip.shoppingTooltips = { lined(stub.CompareTooltip("ShoppingTooltip1")), lined(stub.CompareTooltip("ShoppingTooltip2")) }
+            _G.ITEM_DELTA_DESCRIPTION = "If you replace this item, the following stat changes will occur:"
+            _G.INVTYPE_LEGS, _G.EQUIPPED, _G.SHIFT_KEY_TEXT, _G.CTRL_KEY_TEXT = "Legs", "Equipped", "Shift", "Ctrl"
+            stub.SetItems({
+                greaves = { id = 19001, quality = 4, kind = "Armor", sub = "Plate", equip = "INVTYPE_LEGS",
+                    icon = 134584, class = 4, subClass = 4, level = 66, dressable = true },
+                legplates = { id = 19002, quality = 3, kind = "Armor", sub = "Plate", equip = "INVTYPE_LEGS",
+                    icon = 134583, class = 4, subClass = 4, level = 58, dressable = true },
+            })
+        end,
+        open = function(DUI, look)
+            DUI:Set("Tooltip", "style", look == "simple" and "simple" or "rich")
+            stub.RunTimers()
+            if look == "design" then
+                -- The Tooltips page in Design mode, its sample on a card kind
+                -- (player, mob, item or spell: the next word).
+                local P = DUI.OptionsPanel
+                P.Show("Tooltip.tooltip")
+                P.SetDesign(true)
+                stub.RunTimers()
+                local kind = arg[3]
+                local sample = P.Strip().Sample()
+                if kind and sample then
+                    sample.SetView(kind, true)
+                    P.Refresh()
+                    stub.RunTimers()
+                end
+                return _G.DaylightUIOptions
+            end
+            local tip = GameTooltip
+            tip:SetOwner(UIParent, "ANCHOR_NONE")
+            tip:ClearAllPoints()
+            tip:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+            if look == "mail" then
+                -- As the minimap's mail icon writes it: plain lines, no data.
+                tip:AddLine("Unread mail from:", 1, 0.82, 0)
+                tip:AddLine("Thrall")
+                tip:Show()
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return tip
+            end
+            local loner = look == "loner"
+            if loner then look = "player" end
+            if look == "player" or look == "pill" then
+                stub.units.mouseover = look == "player" and { name = "Aelindra", lastName = "Moonvale", class = "MAGE",
+                    isPlayer = true, level = 60, race = "Night Elf", guild = "Dawnwatch", guildRank = "Officer",
+                    health = 100, maxHealth = 100, power = 72, maxPower = 100, powerToken = "MANA", friend = true }
+                    or { name = "Gorvak", isPlayer = false, reaction = 2, health = 31, maxHealth = 100 }
+                stub.units.mouseovertarget = look == "player" and { name = "Gorvak", isPlayer = false, reaction = 2 } or stub.units.player
+                if loner then
+                    stub.units.mouseover.guild, stub.units.mouseover.guildRank, stub.units.mouseovertarget = nil, nil, nil
+                end
+                function tip:GetUnit() return nil, "mouseover" end
+                if look == "pill" then stub.EnterCombat(); stub.cursorPos = { 900, 600 } end
+                DUI:Set("Tooltip", "buffs", true)
+                stub.SetAuras("mouseover", "HELPFUL", { { icon = 135932 }, { icon = 135987 }, { icon = 136078 }, { icon = 135964 } })
+                tip:AddLine(look == "player" and "Aelindra" or "Gorvak")
+                tip:AddLine("Level 60")
+                local data = { type = 2, lines = { {}, {} } }
+                for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+                for _, fn in ipairs(SNAP_TIP_POST[2] or {}) do fn(tip, data) end
+                tip:Show()
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return look == "pill" and _G.DaylightUITooltipPill or tip
+            end
+            if look == "mob" or look == "elite" or look == "rare" then
+                -- The board's boar, with its quest (elite / rare: the same boar ranked up).
+                stub.units.player.level = 22
+                stub.units.mouseover = { name = "Ridgeback Boar", isPlayer = false, reaction = 2, level = 23,
+                    health = 78, maxHealth = 100, creatureType = "Beast", classification = look ~= "mob" and look or nil }
+                stub.units.mouseovertarget = stub.units.player
+                function tip:GetUnit() return nil, "mouseover" end
+                DUI.Npc.Data.QuestColor = function() return { 0.5, 0.88, 0.97 } end
+                tip:AddLine("Ridgeback Boar")
+                tip:AddLine("Level 23 Beast")
+                tip:AddLine("Skinnable", 1, 0.82, 0)
+                tip:AddLine("Boar Hides for Farmer Rowan")
+                tip:AddLine(" - 6/10 Ridgeback hide")
+                tip:AddLine(" - 8/8 Boars slain")
+                local data = { type = 2, lines = { {}, {}, {}, { type = 17, id = 77 }, { type = 8 }, { type = 8 } } }
+                for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+                for _, fn in ipairs(SNAP_TIP_POST[2] or {}) do fn(tip, data) end
+                tip:Show()
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return tip
+            end
+            if look == "node" then
+                stub.SetSkills({ { name = "Professions", isHeader = true }, { name = "Herbalism", rank = 125, maxRank = 150 } })
+                tip:AddLine("Kingsblood")
+                tip:AddLine("Herbalism", 0.25, 0.75, 0.25)
+                local data = { type = 4, lines = { {}, {} } }
+                for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+                tip:Show()
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return tip
+            end
+            if look == "spell" or look == "math" or look == "cooldown" then
+                -- The board's spell, line for line as the game writes it.
+                _G.MANA, _G.DAMAGE, _G.STRING_SCHOOL_FROST = "Mana", "Damage", "Frost"
+                C_Spell.GetSpellTexture = function() return 135846 end
+                C_Spell.GetSpellName = function() return "Rimecall" end
+                C_Spell.GetSpellInfo = function(id) return { name = "Rimecall", castTime = 2500, spellID = id } end
+                C_Spell.GetSpellPowerCost = function() return { { type = 0, name = "MANA", cost = 120 } } end
+                _G.GetSpellBonusDamage = function() return 40 end
+                if look == "cooldown" then
+                    stub.ActionSlots({ [5] = { spellID = 116, cooldown = true, cdStart = GetTime() - 5.8, cdDuration = 10,
+                        charges = true, chargesNow = 1, chargesMax = 2 } })
+                    local button = CreateFrame("Button", nil, UIParent)
+                    button.action = 5
+                    tip:SetOwner(button, "ANCHOR_NONE")
+                    tip:ClearAllPoints()
+                    tip:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+                end
+                tip:AddDoubleLine("Rimecall", "Rank 4", 1, 1, 1, 0.5, 0.5, 0.5)
+                tip:AddDoubleLine("120 Mana", "30 yd range")
+                tip:AddLine("2.5 sec cast")
+                tip:AddLine("Hurls a shard of ice for 412 to 448 Frost damage and slows the target by 40% for 9 sec.", 1, 0.82, 0)
+                local data = { type = 1, id = 116, lines = { {}, {}, {}, {} } }
+                for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+                for _, fn in ipairs(SNAP_TIP_POST[1] or {}) do fn(tip, data) end
+                tip:Show()
+                if look == "math" then stub.shift = true end
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return tip
+            end
+            if look == "weapon" then
+                tip:AddLine("Ironhide Cleaver", 0.64, 0.21, 0.93)
+                tip:AddLine("Soulbound")
+                tip:AddDoubleLine("Two-Hand", "Axe")
+                tip:AddDoubleLine("46 - 86 Damage", "Speed 2.20")
+                tip:AddLine("(30.0 damage per second)")
+                tip:AddLine("+9 Strength")
+                tip:AddLine("Equip: +22 Attack Power.", 0.1, 1, 0.1)
+                tip:AddLine("Durability 85 / 85")
+                local data = { type = 0, hyperlink = "greaves", lines = {} }
+                for i = 1, tip:NumLines() do data.lines[i] = {} end
+                for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+                for _, fn in ipairs(SNAP_TIP_POST[0] or {}) do fn(tip, data) end
+                tip:Show()
+                tip:GetScript("OnUpdate")(tip, 0.02)
+                return tip
+            end
+            -- The board's item, line for line as the game writes it.
+            tip:AddLine("Dawnforged Greaves", 0.64, 0.21, 0.93)
+            tip:AddLine("Binds when equipped")
+            tip:AddDoubleLine("Legs", "Plate")
+            tip:AddLine("742 Armor")
+            tip:AddLine("+24 Strength")
+            tip:AddLine("+31 Stamina")
+            tip:AddLine("Durability 98 / 100")
+            tip:AddLine("Requires Level 58")
+            tip:AddLine("Equip: Improves your chance to get a critical strike by 1%.", 0.1, 1, 0.1)
+            tip:AddLine(" ")
+            tip:AddLine("Dawnforged Battlegear (2/5)", 1, 0.82, 0)
+            tip:AddLine("  Dawnforged Helm", 0.5, 0.5, 0.5)
+            tip:AddLine("  Dawnforged Greaves")
+            tip:AddLine(" ")
+            tip:AddLine("Set: Increases attack power by 40.", 0.1, 1, 0.1)
+            tip:AddLine("(4) Set: 5% chance on hit to heal you for 120.", 0.5, 0.5, 0.5)
+            tip:AddLine("Sell Price: 3|A:coin-gold:0:0|a 42|A:coin-silver:0:0|a")
+            if look == "secret" then GameTooltipTextLeft4:SetText(stub.Secret("742 Armor")) end
+            local own = {}
+            for i = 1, tip:NumLines() do own[i] = {} end
+            local data = { type = 0, hyperlink = "greaves", lines = own }
+            for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(tip, data) end
+            for _, fn in ipairs(SNAP_TIP_POST[0] or {}) do fn(tip, data) end
+            if look == "addons" then
+                -- Other addons' lines as they write them, after the game's.
+                tip:AddLine(" ")
+                tip:AddDoubleLine("Auction x3", "|cffffffff4|TInterface\\MoneyFrame\\UI-GoldIcon:0:0:2:0|t 12|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t|r")
+                tip:AddDoubleLine("|cff82c5ffDBMarket:|r", "3|cffffd70ag|r 87|cffc7c7cfs|r 50|cffeda55fc|r")
+                tip:AddDoubleLine("Raider.IO M+ Score", "|cffff80002140|r")
+                tip:AddLine(" ")
+                tip:AddLine("[58] The Dawnforged Oath")
+                tip:AddLine("   |cffffffffDawnforged Greaves: 0/1|r |cff999999[12%]|r")
+                tip:AddLine(" ")
+                tip:AddDoubleLine("|TInterface\\Icons\\INV_Misc_Bag_08:0|t Bags: 1", "Bank: 2")
+                tip:AddLine("|cff999999Also on|r Aelindra, Moonvale")
+            end
+            tip:Show()
+            tip:GetScript("OnUpdate")(tip, 0.02)
+            if look ~= "compare" then return tip end
+            -- What you have on, beside it, as the game's compare manager fills it.
+            local shop = ShoppingTooltip1
+            shop:SetOwner(tip, "ANCHOR_NONE")
+            shop.CompareHeader:Show()
+            shop.CompareHeader.Label:SetText("Equipped")
+            shop:AddLine("Tarnished Legplates", 0, 0.44, 0.87)
+            shop:AddDoubleLine("Legs", "Plate")
+            shop:AddLine("646 Armor")
+            shop:AddLine("+16 Strength")
+            local shopData = { type = 0, hyperlink = "legplates", lines = { {}, {}, {}, {} } }
+            for _, fn in ipairs(SNAP_TIP_POST.ALL or {}) do fn(shop, shopData) end
+            for _, fn in ipairs(SNAP_TIP_POST[0] or {}) do fn(shop, shopData) end
+            shop:AddLine(" ")
+            shop:AddLine(ITEM_DELTA_DESCRIPTION, 1, 0.82, 0)
+            for _, c in ipairs({ "+8 Strength", "+11 Stamina", "+1% Crit", "-96 Armor" }) do shop:AddLine(c) end
+            shop:ClearAllPoints()
+            shop:SetPoint("TOPLEFT", tip, "TOPRIGHT", 0, 0)
+            shop:Show()
+            -- One box around both, for the picture.
+            local both = CreateFrame("Frame", nil, tip)
+            both:SetPoint("TOPLEFT", tip, "TOPLEFT", 0, 0)
+            both:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", shop:GetWidth(), 0)
+            return both
+        end },
+    ah = { about = "the Auction House window [buy|gear|sell|auctions|bids]", world = "ahworld", before = function(AHW)
+        AHW.Ruleset("PvE")
+        local SWORD, HELM, CLOTH = 2207, 20001, 14047
+        AHW.world({
+            commodities = { [CLOTH] = true },
+            favorites = { HELM },
+            auctions = {
+                { itemID = CLOTH, name = "Runecloth", count = 60, buyout = 60 * 10500, level = 50, classID = 7, subClassID = 5 },
+                { itemID = CLOTH, name = "Runecloth", count = 200, buyout = 200 * 11800, level = 50, classID = 7, subClassID = 5 },
+                { itemID = HELM, name = "Lionheart Helm", count = 1, buyout = 420000, quality = 4, level = 60, classID = 4, subClassID = 4, owner = "Brann" },
+                { itemID = SWORD, name = "Short Sword", count = 1, buyout = 9000, quality = 2, level = 10, classID = 2, subClassID = 7, owner = "Brann" },
+                { itemID = SWORD, name = "Short Sword", count = 1, buyout = 12000, minBid = 10500, bid = 10000, quality = 2, level = 10, classID = 2, subClassID = 7, owner = "Mira" },
+                { itemID = SWORD, name = "Short Sword", count = 1, buyout = 0, minBid = 3000, quality = 2, level = 10, classID = 2, subClassID = 7, owner = "Kel" },
+                { itemID = CLOTH, name = "Runecloth", count = 20, buyout = 20 * 12000, mine = true, classID = 7, subClassID = 5 },
+                { itemID = 2025, name = "Bearded Axe", count = 1, buyout = 20000, bid = 3000, myBid = 3000, nextBid = 3300, classID = 2, timeLeft = 2 },
+                { itemID = 2489, name = "Two-Handed Mace", count = 1, buyout = 0, minBid = 1000, bid = 6000, myBid = 5000, outbid = true, nextBid = 6300, classID = 2, timeLeft = 1 },
+            },
+            bags = { [0] = {
+                { itemID = CLOTH, stackCount = 20, name = "Runecloth" },
+                { itemID = SWORD, stackCount = 1, name = "Short Sword" },
+            } },
+        })()
+        local world = CreateFrame("Frame")
+        world:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+        world:SetScript("OnEvent", function(_, _, kind)
+            if kind ~= AHW.AUCTIONEER then return end
+            local f = rawget(_G, "AuctionHouseFrame")
+            if not f then
+                f = CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+                f.CloseButton = CreateFrame("Button", nil, f)
+                f:Hide()
+                stub.FireEvent("ADDON_LOADED", "Blizzard_AuctionHouseUI")
+            end
+            f:Show()
+        end)
+    end, open = function(DUI, how, AHW)
+        local Win = DUI.Win
+        local function settle(n)
+            for _ = 1, n or 30 do
+                AHW.Frame()
+                Win.Followers.Tick()
+                local d = Win.Feel.Driver()
+                if d then stub.RunOnUpdate(d, 1 / 30) end
+                local m = DUI.Motion.Driver()
+                if m then stub.RunOnUpdate(m, 1 / 30) end
+            end
+        end
+        local A = stub.auctionhouse
+        _G.GetMoney = function() return 1234567 end
+        A.Store.MarkOffered(A.Ruleset.Key())
+        AHW.Open()
+        settle()
+        -- the fake game doesn't size frames from their anchors: the tables' views
+        local pages = A.Window.frame.pages
+        pages.buy.table.view:SetSize(677, 380)
+        pages.auctions.table.view:SetSize(880, 420)
+        pages.sell.right.ah.view:SetSize(330, 200)
+        how = how or "buy"
+        if how == "sell" then
+            A.Window.ShowTab("sell")
+            AHW.Advance(20)
+            settle()
+            A.SellPage.Pick("2207", true)
+        elseif how == "auctions" or how == "bids" then
+            A.Window.ShowTab("auctions")
+            AHW.Advance(30)
+            settle()
+            if how == "bids" then
+                A.Window.frame.pages.auctions.chips.bids:Click()
+                settle()
+                for _, r in ipairs(A.AuctionsPage.Rows()) do if r.isBid and not r.high then A.AuctionsPage.Pick(r.auctionID) end end
+            end
+        else
+            A.Window.ShowTab("buy")
+            local page = A.Window.frame.pages.buy
+            page.box:SetText(how == "gear" and "short sword" or "runecloth")
+            page.box:GetScript("OnEnterPressed")(page.box)
+            AHW.Settle()
+            settle()
+            if how == "gear" then
+                A.BuyPage.PickItem(A.BuyPage.state.rows[1])
+                AHW.Settle()
+                settle()
+                local steps = A.BuyPage.state.open and A.BuyPage.state.open.steps
+                if steps then A.BuyPage.PickStep(steps[2]) end
+            end
+        end
+        settle()
+        return A.Window.frame
+    end },
+    procs = { about = "two proc flares up at once (Wings and Sunrise) in the Daylight accent [design,design]", open = function(DUI, arg)
+        local one, two = string.match(arg or "", "^(%a+),(%a+)$")
+        DUI:Set("general", "accent", "gradient")
+        local P = stub.procs
+        P.Alerts.Set("overpower", "design", one or "wings")
+        P.Alerts.Set("victoryrush", "design", two or "sun")
+        P.Flares.Show("overpower")
+        P.Flares.Show("victoryrush")
+        return P.Flares.holder
+    end },
+    npc = { about = "the NPC window's sample talk [immersive: the whole screen]", open = function(DUI, look)
+        DUI:Set("NPC", "look", look == "immersive" and "immersive" or "window")
+        DUI.Npc.Window.Sample()
+        if look ~= "immersive" then return _G.DaylightUINpc end
+    end },
+}
+
+local name, arg1 = arg[1], arg[2]
+local recipe
+if name == "--file" then
+    recipe = dofile(arg[2])
+    name, arg1 = arg[2]:match("([%w_%-]+)%.lua$") or "custom", arg[3]
+else
+    recipe = RECIPES[name or ""]
+end
+if not recipe then
+    print("usage: py tools/snap.py <recipe> [arg]   or   py tools/snap.py --file my.lua [arg]")
+    local names = {}
+    for n in pairs(RECIPES) do names[#names + 1] = n end
+    table.sort(names)
+    for _, n in ipairs(names) do print(string.format("  %-9s %s", n, RECIPES[n].about)) end
+    os.exit(1)
+end
+
+-- Text measured with the real fonts (tests/snaps/metrics.lua, made by snap.py), so
+-- code that sizes or stacks things by their text lays out as in game. The tests
+-- themselves keep the fake game's 7 px per letter.
+local okMetrics, M = pcall(dofile, "tests/snaps/metrics.lua")
+if okMetrics and type(M) == "table" then
+    local function metricsOf(fs)
+        local f = rawget(fs, "__font")
+        local file = f and type(f[1]) == "string" and f[1]:lower():gsub("\\", "/"):match("([^/]+)$")
+        return M.fonts[file or ""] or M.fonts[M.default], (f and tonumber(f[2])) or 12
+    end
+    -- A width from SetWidth, or from a left and a right anchor (as the client lays
+    -- it out): the width a text wraps at.
+    local SIDE = { LEFT = 0, RIGHT = 1 }
+    local function side(point) return point:find("LEFT") and 0 or point:find("RIGHT") and 1 or 0.5 end
+    local function widthOf(w, depth)
+        depth = depth or 0
+        if type(w) == "string" then w = _G[w] end
+        if type(w) ~= "table" or depth > 12 then return nil end
+        local own = tonumber(rawget(w, "__w"))
+        if own and own > 0 then return own end
+        local left, right
+        for _, p in ipairs(rawget(w, "__points") or {}) do
+            local rel = p[2] or rawget(w, "__parent")
+            if p[1] == "ALL" then return widthOf(rel, depth + 1) end
+            local s = side(p[1])
+            if s == 0 then left = { rel, side(p[3] or p[1]), tonumber(stub.Plain(p[4])) or 0 } end
+            if s == 1 then right = { rel, side(p[3] or p[1]), tonumber(stub.Plain(p[4])) or 0 } end
+        end
+        if not left or not right then
+            if w == _G.UIParent then return rawget(w, "__w") end
+            return nil
+        end
+        if left[1] == right[1] then
+            local rw = widthOf(left[1], depth + 1)
+            return rw and (rw * (right[2] - left[2]) + right[3] - left[3]) or nil
+        end
+        return nil
+    end
+    -- One letter at a time (for a multi-byte UTF-8 letter, the average width).
+    local function lineWidth(m, size, line)
+        local w = 0
+        for ch in line:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+            w = w + (#ch == 1 and m.w[ch:byte()] or m.avg)
+        end
+        return w * size
+    end
+    stub.measure = function(fs, unbounded)
+        local m, size = metricsOf(fs)
+        local text = fs.__text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", "  ")
+            :gsub("|A.-|a", "  "):gsub("|H.-|h", ""):gsub("|h", ""):gsub("|n", "\n")
+        local limit = not unbounded and widthOf(fs) or nil
+        if limit and limit <= 0 then limit = nil end
+        local widest, lines = 0, 0
+        for para in (text .. "\n"):gmatch("(.-)\n") do
+            if limit and lineWidth(m, size, para) > limit then
+                local cur = ""
+                for word in para:gmatch("%S+") do
+                    local test = cur == "" and word or (cur .. " " .. word)
+                    if cur ~= "" and lineWidth(m, size, test) > limit then
+                        widest, lines, cur = math.max(widest, lineWidth(m, size, cur)), lines + 1, word
+                    else
+                        cur = test
+                    end
+                end
+                widest, lines = math.max(widest, lineWidth(m, size, cur)), lines + 1
+            else
+                widest, lines = math.max(widest, lineWidth(m, size, para)), lines + 1
+            end
+        end
+        return widest, lines * (m.a + m.d) * size
+    end
+end
+
+local world = recipe.world and require(recipe.world)
+local opts = {}
+for k, v in pairs(ALL) do opts[k] = v end
+opts.character = recipe.character
+-- A character set up already (the setup guide stays shut), unless the recipe wants it.
+opts.before = function()
+    if recipe.before then recipe.before(world) end
+    -- A player worth looking at: some health and rage gone.
+    stub.units = stub.units or {}
+    stub.units.player = stub.units.player or { name = "Tester", class = "WARRIOR", isPlayer = true, level = 20,
+        health = 820, maxHealth = 1000, power = 35, maxPower = 100, reaction = 5 }
+    if recipe.guide then return end
+    _G.DaylightUIDB = _G.DaylightUIDB or {}
+    local sv = _G.DaylightUIDB
+    sv.installerSeen = 1e9
+    sv.characters = sv.characters or {}
+    local key = "Tester-" .. tostring(GetRealmName and GetRealmName() or "")   -- the fake game's player
+    sv.characters[key] = sv.characters[key] or {}
+    sv.characters[key].install = "installed"
+end
+local DUI = stub.Load(opts)
+stub.FireEvent("PLAYER_ENTERING_WORLD")
+
+-- Read straight from the fake game's tables, since in a fight the client's aura
+-- buttons refuse every method call from addon code, as in game.
+local function shown(w)
+    while type(w) == "table" do
+        if not rawget(w, "__shown") then return false end
+        w = rawget(w, "__parent")
+    end
+    return true
+end
+local function scaleOf(w)
+    local s = 1
+    while type(w) == "table" do
+        s = s * (tonumber(rawget(w, "__scale")) or 1)
+        if rawget(w, "__ignoreScale") then break end
+        w = rawget(w, "__parent")
+    end
+    return s
+end
+local function strataOf(w)
+    while type(w) == "table" do
+        local st = rawget(w, "__strata")
+        if st then return st end
+        w = rawget(w, "__parent")
+    end
+    return "MEDIUM"
+end
+
+-- Frames pass as in game: timers, the kit's moves, every shown OnUpdate.
+local function step(dt)
+    stub.RunTimers()
+    stub.Advance(dt)
+    if DUI.Win and DUI.Win.Followers then DUI.Win.Followers.Tick() end
+    local f = EnumerateFrames()
+    while f do
+        local fn = rawget(f, "__scripts") and f.__scripts.OnUpdate
+        if fn and shown(f) then pcall(fn, f, dt) end
+        f = EnumerateFrames(f)
+    end
+end
+local function settle(seconds)
+    for _ = 1, math.floor(seconds * 30) do step(1 / 30) end
+    stub.RunTimers()
+end
+settle(3)   -- the login fade-in
+local GIF = os.getenv("SNAP_GIF")
+local crop
+if not GIF then
+    crop = recipe.open(DUI, arg1, world)
+    settle(recipe.settle or 2)   -- the window's glide and fade
+end
+
+-- What the client draws
+local ids, nodes, queue, n
+local function idOf(w)
+    if type(w) == "string" then w = _G[w] end
+    if type(w) ~= "table" or not rawget(w, "__type") then return nil end
+    if not ids[w] then
+        n = n + 1
+        ids[w] = n
+        queue[#queue + 1] = w
+    end
+    return ids[w]
+end
+local function plain(v)
+    v = stub.Plain(v)
+    if type(v) == "table" then return nil end   -- a value the fake game keeps as an object
+    if type(v) == "number" and (v ~= v or v == math.huge or v == -math.huge) then return nil end
+    return v
+end
+local function color(c)
+    if type(c) ~= "table" then return nil end
+    if c.r then return { plain(c.r), plain(c.g), plain(c.b), plain(c.a) or 1 } end
+    return { plain(c[1]) or 1, plain(c[2]) or 1, plain(c[3]) or 1, plain(c[4]) or 1 }
+end
+local function effAlpha(w)
+    local a = 1
+    while type(w) == "table" do
+        local v = plain(rawget(w, "__alpha"))   -- an animation group's is a flag (true), not an alpha
+        a = a * (type(v) == "number" and v or 1)
+        if rawget(w, "__ignoreParentAlpha") then break end
+        w = rawget(w, "__parent")
+    end
+    return a
+end
+
+local function dump(w)
+    local d = { id = ids[w], type = rawget(w, "__type"), name = rawget(w, "__name"), parent = idOf(rawget(w, "__parent")),
+                visible = shown(w), alpha = effAlpha(w), scale = scaleOf(w),
+                strata = strataOf(w), level = rawget(w, "__level") or 0,
+                layer = rawget(w, "__layer"), sublevel = rawget(w, "__sublevel"),
+                w = plain(rawget(w, "__w")), h = plain(rawget(w, "__h")), points = {} }
+    for _, p in ipairs(rawget(w, "__points") or {}) do
+        d.points[#d.points + 1] = { p[1], idOf(p[2]) or false, p[3] or p[1], plain(p[4]) or 0, plain(p[5]) or 0 }
+    end
+    local tex = rawget(w, "__texture")
+    if type(tex) == "string" then d.texture = tex elseif type(tex) == "number" then d.textureId = tex end
+    d.color = color(rawget(w, "__color"))
+    d.vertex = color(rawget(w, "__vertex"))
+    local g = rawget(w, "__gradient")
+    if g then d.gradient = { g[1], color(g[2]), color(g[3]) } end
+    d.texCoord = rawget(w, "__texCoord")
+    d.blend = rawget(w, "__blend")
+    d.desaturated = rawget(w, "__desaturated")
+    d.atlas = rawget(w, "__atlas")
+    d.wrap = rawget(w, "__wrap")
+    if rawget(w, "__masks") then
+        d.masks = {}
+        for _, m in ipairs(w.__masks) do d.masks[#d.masks + 1] = idOf(m) end
+    end
+    if w.__type == "FontString" or w.__type == "EditBox" then
+        local t = stub.Text(w)
+        if type(t) ~= "string" then t = rawget(w, "__text") end
+        if type(t) == "number" then t = tostring(t) end
+        d.text = type(t) == "string" and t or nil
+        local f = rawget(w, "__font")
+        if f then d.font = { f[1], plain(f[2]), f[3] } end
+        d.textColor = color(rawget(w, "__textColor"))
+        d.justifyH, d.justifyV = rawget(w, "__justifyH"), rawget(w, "__justifyV")
+        d.shadowOffset, d.shadowColor = rawget(w, "__shadowOffset"), color(rawget(w, "__shadowColor"))
+        d.wrap = rawget(w, "__wordWrap")
+    end
+    if w.__type == "StatusBar" then
+        d.bar = { min = plain(rawget(w, "__min")) or 0, max = plain(rawget(w, "__max")) or 1,
+                  value = plain(rawget(w, "__value")) or 0, orientation = rawget(w, "__orientation"),
+                  reverse = rawget(w, "__reverse"), fill = idOf(rawget(w, "__fill")),
+                  color = color(rawget(w, "__barColor")) }
+        local bt = rawget(w, "__barTexture")
+        if type(bt) == "string" then d.bar.texture = bt end
+    end
+    if w.__type == "ScrollFrame" then
+        d.scrollChild = idOf(rawget(w, "__scrollChild"))
+        d.vscroll, d.hscroll = plain(rawget(w, "__vScroll")) or 0, plain(rawget(w, "__hScroll")) or 0
+    end
+    d.clips = rawget(w, "__clips") or w.__type == "ScrollFrame" or nil
+    return d
+end
+
+-- Every shown widget, then whatever they hang off (anchors, parents), however far.
+local function collect()
+    ids, nodes, queue, n = {}, {}, {}, 0
+    idOf(_G.UIParent)
+    local f = EnumerateFrames()
+    while f do
+        if shown(f) then idOf(f) end
+        f = EnumerateFrames(f)
+    end
+    local i = 1
+    while i <= #queue do
+        nodes[#nodes + 1] = dump(queue[i])
+        i = i + 1
+    end
+end
+
+-- JSON, by hand (no library in the tests).
+local function enc(v, out)
+    local t = type(v)
+    if t == "nil" then out[#out + 1] = "null"
+    elseif t == "boolean" then out[#out + 1] = tostring(v)
+    elseif t == "number" then out[#out + 1] = (v ~= v or v == math.huge or v == -math.huge) and "null" or string.format("%.6g", v)
+    elseif t == "string" then
+        out[#out + 1] = '"' .. v:gsub('[%c"\\]', function(c) return string.format("\\u%04x", c:byte()) end) .. '"'
+    elseif t == "table" then
+        if #v > 0 or next(v) == nil then
+            out[#out + 1] = "["
+            for k = 1, #v do if k > 1 then out[#out + 1] = "," end; enc(v[k], out) end
+            out[#out + 1] = "]"
+        else
+            out[#out + 1] = "{"
+            local first = true
+            for k, x in pairs(v) do
+                if type(k) == "string" and type(x) ~= "function" then
+                    if not first then out[#out + 1] = "," end
+                    first = false
+                    enc(k, out); out[#out + 1] = ":"; enc(x, out)
+                end
+            end
+            out[#out + 1] = "}"
+        end
+    else out[#out + 1] = "null" end
+end
+local function write(path)
+    collect()
+    local out = {}
+    enc({ screen = { stub.physW, stub.physH }, crop = crop and idOf(crop) or nil, nodes = nodes }, out)
+    local fh = assert(io.open(path, "w"))
+    fh:write(table.concat(out))
+    fh:close()
+end
+
+if GIF then
+    -- A moment before, the opening, then play (if any): one frame per step, 30 a second.
+    local count = 0
+    local function film(seconds, dt)
+        for _ = 1, math.floor(seconds * 30) do
+            if dt then step(dt) end
+            count = count + 1
+            write(string.format("%s/%04d.json", GIF, count))
+            dt = 1 / 30
+        end
+    end
+    film(0.2)
+    crop = recipe.open(DUI, arg1, world)
+    local secs = recipe.film or {}
+    film(secs.open or 1.2, 0)
+    if recipe.play then
+        recipe.play(DUI, arg1, world)
+        film(secs.play or 1.2, 0)
+    end
+    print(GIF .. ": " .. count .. " frames")
+else
+    local path = "tests/snaps/" .. name .. ".json"
+    write(path)
+    print(path .. ": " .. #nodes .. " pieces" .. (crop and "" or " (whole screen)"))
+end
