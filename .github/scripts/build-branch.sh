@@ -36,9 +36,6 @@ out() { if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "$1" >> "$GITHUB_OUTPUT"; fi; 
 cleanup() { git worktree remove --force "$tree_dir" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-git fetch --quiet --prune "$ORIGIN" "+refs/heads/*:refs/remotes/$ORIGIN/*"
-git fetch --quiet --prune --tags --force "$UPSTREAM" "+refs/heads/*:refs/remotes/$UPSTREAM/*"
-
 if [ -z "$BASE" ]; then
   BASE=$(git ls-remote --tags --refs "$UPSTREAM" 'v*' \
     | awk -F/ '{print $NF}' \
@@ -46,6 +43,28 @@ if [ -z "$BASE" ]; then
     | sort -V | tail -n 1)
   if [ -z "$BASE" ]; then echo "::error::No upstream release tag found"; exit 1; fi
 fi
+
+# What the build is made from: the base and the head of every feat/fix
+# branch. Each build commit records it, so a run that finds the same inputs
+# stops here, before downloading anything. That is what makes it cheap to
+# poll every few minutes.
+inputs=$( {
+  git ls-remote "$UPSTREAM" "refs/tags/$BASE" "refs/heads/$BASE"
+  git ls-remote "$ORIGIN" 'refs/heads/feat/*' 'refs/heads/fix/*' | sort -k2
+} | git hash-object --stdin)
+if [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  built=$(gh api "repos/$GITHUB_REPOSITORY/commits/$BUILD_BRANCH" --jq .commit.message 2>/dev/null \
+    | sed -n 's/^Inputs: //p' || true)
+  if [ "$built" = "$inputs" ]; then
+    echo "Nothing new: $BASE and the feat/fix branches are as last built."
+    out "skipped=true"
+    exit 0
+  fi
+fi
+out "skipped=false"
+
+git fetch --quiet --prune "$ORIGIN" "+refs/heads/*:refs/remotes/$ORIGIN/*"
+git fetch --quiet --prune --tags --force "$UPSTREAM" "+refs/heads/*:refs/remotes/$UPSTREAM/*"
 if base_sha=$(git rev-parse --verify -q "refs/tags/$BASE^{commit}"); then :
 elif base_sha=$(git rev-parse --verify -q "refs/remotes/$UPSTREAM/$BASE^{commit}"); then :
 else echo "::error::'$BASE' is neither an upstream tag nor an upstream branch"; exit 1
@@ -94,18 +113,23 @@ subject="Build: $BASE${names:+ + $names}"
   if [ -n "$merged" ]; then echo; echo "Merged:"; printf '%s' "$merged" | sed 's/^/  /'; fi
   if [ -n "$conflicted" ]; then echo; echo "Left out (conflict):"; printf '%s' "$conflicted" | sed 's/^/  /'; fi
   if [ -n "$upstreamed" ]; then echo; echo "Already upstream:"; printf '%s' "$upstreamed" | sed 's/^/  /'; fi
+  echo
+  echo "Inputs: $inputs"
 } > "$WORK/message.txt"
 
 {
   echo "### $subject"
   echo
   echo '```'
-  tail -n +3 "$WORK/message.txt"
+  tail -n +3 "$WORK/message.txt" | grep -v '^Inputs: ' 
   echo '```'
 } >> "$WORK/summary.md"
 
 prev=$(git rev-parse --verify -q "refs/remotes/$ORIGIN/$BUILD_BRANCH^{commit}" || true)
-if [ -n "$prev" ] && [ "$(git rev-parse "$prev^{tree}")" = "$tree" ]; then
+# Same tree but different inputs (a left-out branch moved and still conflicts,
+# say) still gets a commit, so the branch always records what it was built from.
+if [ -n "$prev" ] && [ "$(git rev-parse "$prev^{tree}")" = "$tree" ] \
+  && [ "$(git log -1 --format=%B "$prev" | sed -n 's/^Inputs: //p')" = "$inputs" ]; then
   echo "Build branch is already up to date ($(git rev-parse --short "$prev"))."
   out "changed=false"
 else

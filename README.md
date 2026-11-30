@@ -16,23 +16,18 @@ This branch (`fork-ci`) holds only the fork's own automation, none of DaylightUI
 
 ## How the build branch is kept
 
-Every hour, and whenever a `feat/*` or `fix/*` branch is deleted, the workflow takes the newest
-upstream `vX.Y.Z` tag, merges each `feat/*` and `fix/*` branch onto it, and adds the result to
-`build` as one new snapshot commit (its message lists the base tag and each branch with its
-commit). If nothing changed, nothing is pushed. No tag, package or release is made.
+The workflow polls every five minutes. It looks up the newest upstream `vX.Y.Z` tag and the head
+of each `feat/*` and `fix/*` branch, and compares them with what `build` was last made from (each
+build commit records it). If they match it stops within seconds. Otherwise it merges each branch
+onto the tag and adds the result to `build` as one new snapshot commit, whose message lists the base
+tag and each branch with its commit. So a new upstream release, a push to one of the branches, a new
+branch and a deleted branch all rebuild `build` within a few minutes (GitHub can start scheduled
+runs late when it is busy). No tag, package or release is made.
 
 A branch that conflicts is left out and gets an issue here; the issue closes on the next clean
 build. A branch upstream has already merged adds nothing and can be deleted.
 
-GitHub cannot start the workflow on a push to a `feat/*` or `fix/*` branch, because the workflow
-file is not on those branches. A git hook does it from the clone instead: install it once and every
-push of such a branch to the fork starts a rebuild.
-
-```
-git show origin/fork-ci:.github/scripts/pre-push > .git/hooks/pre-push && chmod +x .git/hooks/pre-push
-```
-
-To start a rebuild by hand:
+To rebuild without waiting for the next poll:
 
 ```
 gh workflow run build-branch.yml --repo bmfurtado/DaylightUI

@@ -15,14 +15,17 @@ name: Build branch (upstream tag + feat/fix branches)
 # This file lives on `fork-ci`, the fork's default branch, which holds nothing
 # but this tooling. That keeps `main` identical to upstream, so branches cut
 # from it never carry fork-only commits into a pull request. It also means a
-# push to a feat/fix branch cannot trigger this workflow (the file is not on
-# those branches): the pre-push hook in .github/scripts starts it from the
-# clone, the hourly run is the fallback, or run it by hand with
+# push to a feat/fix branch cannot trigger this workflow (GitHub only runs a
+# push workflow whose file is on the pushed branch), and nothing can react to
+# a tag in someone else's repository. So the workflow polls: every five
+# minutes it compares the newest upstream tag and the heads of the feat/fix
+# branches with what the build branch was last made from, and stops within
+# seconds when they match. To skip the wait:
 #   gh workflow run build-branch.yml
 
 on:
   schedule:
-    - cron: '23 * * * *'
+    - cron: '*/5 * * * *'
   delete:
   workflow_dispatch:
     inputs:
@@ -55,15 +58,17 @@ jobs:
         env:
           BASE: ${{ inputs.base }}
           PUSH: 'true'
+          GH_TOKEN: ${{ github.token }}
           WORK: ${{ runner.temp }}/build
         run: |
           git remote add upstream https://github.com/dayightt/DaylightUI.git
           bash .github/scripts/build-branch.sh
-          cat "$WORK/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$WORK/summary.md" ]; then cat "$WORK/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
 
       # REST, not `gh issue`: the workflow token is refused by the GraphQL
       # calls those use, even with issues: write.
       - name: Open and close conflict issues
+        if: steps.build.outputs.skipped != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           WORK: ${{ runner.temp }}/build
