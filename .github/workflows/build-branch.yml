@@ -1,0 +1,102 @@
+name: Build branch (upstream tag + feat/fix branches)
+
+# Keeps the `build` branch of this fork equal to the newest upstream release
+# tag (dayightt/DaylightUI tags its releases straight from main) with every
+# feat/* and fix/* branch of the fork merged on top. A branch is in the build
+# if and only if it has one of those prefixes; delete it (say, after its pull
+# request merges upstream) and it drops out of the next build.
+#
+# Nothing is tagged, packaged or released: the build branch is only a merge of
+# the branches being prepared as pull requests, for testing them together.
+#
+# A branch that conflicts is left out of the build and gets an issue, which
+# closes by itself once the branch merges cleanly again.
+#
+# This file lives on `fork-ci`, the fork's default branch, which holds nothing
+# but this tooling. That keeps `main` identical to upstream, so branches cut
+# from it never carry fork-only commits into a pull request. It also means a
+# push to a feat/fix branch cannot trigger this workflow (the file is not on
+# those branches): the hourly run picks pushes up, or run it by hand with
+#   gh workflow run build-branch.yml
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  delete:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Upstream tag or branch to build on (empty = newest release tag)
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: build-branch
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # The delete trigger fires for every ref; only feat/fix branches matter.
+    if: >-
+      github.event_name != 'delete' ||
+      (github.event.ref_type == 'branch' &&
+       (startsWith(github.event.ref, 'feat/') || startsWith(github.event.ref, 'fix/')))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Merge the branches and update the build branch
+        id: build
+        env:
+          BASE: ${{ inputs.base }}
+          PUSH: 'true'
+          WORK: ${{ runner.temp }}/build
+        run: |
+          git remote add upstream https://github.com/dayightt/DaylightUI.git
+          bash .github/scripts/build-branch.sh
+          cat "$WORK/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # REST, not `gh issue`: the workflow token is refused by the GraphQL
+      # calls those use, even with issues: write.
+      - name: Open and close conflict issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORK: ${{ runner.temp }}/build
+        run: |
+          set -euo pipefail
+          prefix="Build branch: merge conflict in "
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq ".[] | select(.pull_request == null) | select(.title | startswith(\"$prefix\")) | \"\(.number)\t\(.title)\"")
+
+          while IFS=$'\t' read -r branch files; do
+            [ -n "$branch" ] || continue
+            title="$prefix$branch"
+            if printf '%s\n' "$open" | cut -f2 | grep -Fxq "$title"; then continue; fi
+            {
+              echo "\`$branch\` no longer merges cleanly into the build, so it is left out until it does."
+              echo
+              echo "Conflicting files:"
+              echo "$files" | tr ',' '\n' | sed 's/^/- `/; s/$/`/'
+              echo
+              echo "Rebase it onto the newest upstream tag (or onto the branch it clashes with) and push."
+              echo "This issue closes by itself on the next clean build."
+              echo
+              echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            } > "$RUNNER_TEMP/body.md"
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$RUNNER_TEMP/body.md" --silent
+            echo "Opened: $title"
+          done < "$WORK/conflicts.tsv"
+
+          while IFS=$'\t' read -r number title; do
+            [ -n "$number" ] || continue
+            branch="${title#"$prefix"}"
+            if cut -f1 "$WORK/conflicts.tsv" | grep -Fxq "$branch"; then continue; fi
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+              -f body="No longer conflicting (merged cleanly, or the branch is gone)." --silent
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed --silent
+            echo "Closed: $title"
+          done <<< "$open"
