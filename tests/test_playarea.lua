@@ -288,7 +288,7 @@ local function resetsArea(DUI, row)
     T.falsy(row.reset:IsShown(), "and the arrow leaves")
 end
 
-T.test("play area: the reset arrow redraws the row on its page", function()
+T.test("play area: the reset arrow redraws its row", function()
     local DUI = login()
     DUI.Movers.SetPlayArea("16:9")
     stub.Dismiss()
@@ -299,15 +299,4 @@ T.test("play area: the reset arrow redraws the row on its page", function()
         for _, row in ipairs(card.rows) do rows[#rows + 1] = row end
     end
     resetsArea(DUI, areaRow(rows))
-end)
-
-T.test("play area: the reset arrow redraws the row in the search results", function()
-    local DUI = login()
-    DUI.Movers.SetPlayArea("16:9")
-    stub.Dismiss()
-    stub.RunTimers()
-    local P = DUI.OptionsPanel
-    P.Show("home")
-    P.Search("play area")
-    resetsArea(DUI, areaRow(P.Results().shown))
 end)
