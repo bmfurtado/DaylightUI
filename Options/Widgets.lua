@@ -4380,6 +4380,9 @@ local function resetArrow(row, page, item, gap)
         M.Tween(r.icon, 0, math.pi, M.FAST, function(a) r.icon:SetRotation(a) end,
             function() r.icon:SetRotation(0) end)
         Options.ResetItem(page, item)
+        -- A row with its own set fires no SettingChanged, so the panel
+        -- wouldn't redraw it: the box kept its old value and the arrow stayed.
+        if row.Refresh then row.Refresh() end
     end)
     return r
 end

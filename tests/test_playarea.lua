@@ -268,3 +268,46 @@ T.test("play area: Yes brings a frame outside it in, keeping its gap from its ow
     T.deq(pos["unitframes.player"], { -200, -300 }, "one inside the area stays")
     T.near(select(4, point(DUI, "unitframes.focus")), pos["unitframes.focus"][1], 0.01, "and the frame is there")
 end)
+
+-- The row's own set saves outside DUI:Set, so no SettingChanged redraws the
+-- window: the reset arrow has to redraw its row, as the menu does on a pick.
+local function areaRow(rows)
+    for _, row in ipairs(rows) do
+        if row.item.label == "Play area" then return row end
+    end
+end
+
+local function resetsArea(DUI, row)
+    T.truthy(row, "the Play area row")
+    T.eq(row.control.text:GetText(), "16:9")
+    T.truthy(row.reset:IsShown(), "off its default: the arrow")
+    row.reset:GetScript("OnClick")(row.reset)
+    T.eq(DUI.Movers.PlayAreaShape(), "full", "reset")
+    T.eq(row.control.text:GetText(), "Full screen", "the box shows it")
+    stub.RunOnUpdate(DUI.Motion.Driver(), 1)   -- the arrow fades out
+    T.falsy(row.reset:IsShown(), "and the arrow leaves")
+end
+
+T.test("play area: the reset arrow redraws the row on its page", function()
+    local DUI = login()
+    DUI.Movers.SetPlayArea("16:9")
+    stub.Dismiss()
+    stub.RunTimers()
+    DUI.OptionsPanel.Show("appearance")
+    local rows = {}
+    for _, card in ipairs(DUI.OptionsPanel.PageFrame().cards) do
+        for _, row in ipairs(card.rows) do rows[#rows + 1] = row end
+    end
+    resetsArea(DUI, areaRow(rows))
+end)
+
+T.test("play area: the reset arrow redraws the row in the search results", function()
+    local DUI = login()
+    DUI.Movers.SetPlayArea("16:9")
+    stub.Dismiss()
+    stub.RunTimers()
+    local P = DUI.OptionsPanel
+    P.Show("home")
+    P.Search("play area")
+    resetsArea(DUI, areaRow(P.Results().shown))
+end)
