@@ -156,6 +156,7 @@ ns.DEFAULTS = {
         enabled = false, height = 4, width = 170,
         barWhen = "always", -- "always", "combat" (only in your fights), "hurt" (in a fight or below full health)
         hideInInstance = false, -- turn off the game's friendly plates in dungeons, raids and battlegrounds (Manager.ApplyInstanceFriends)
+        groupOnly = false, -- friendly players get a plate only when they're in your party or raid (Plate.GroupHidden)
         totems = true, -- friendly totems as a round badge in their element's color instead of their name
         totemSize = 0, -- their badge's size, 0 = the enemy badges' (minionSize)
         totemIcon = "portrait", -- "portrait" (the totem itself), "spell" (its spell's icon) or "element"
@@ -210,6 +211,7 @@ ns.DEFAULTS = {
     threatAggro = { 0.92, 0.2, 0.18 }, -- attacking you
     threatWarn = { 1.0, 0.55, 0.12 }, -- about to switch targets
     threatLost = { 0.98, 0.84, 0.26 }, -- on someone else: lost, or never had it
+    threatOffTank = { 0.19, 0.76, 0.81 }, -- a tank only: another tank holds it
     castColor = { 0.78, 0.62, 0.30 },
     castFill = "pair", -- "plain" (castColor), "daylight" (logo gradient), "pair" (Gradients page), "customGradient"
     castGradient = DaylightUI.Style.DefaultStops(), -- the colors for "customGradient"

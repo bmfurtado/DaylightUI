@@ -212,6 +212,13 @@ UF.CREST_COLORS = { gold = { 0.94, 0.77, 0.31 }, silver = { 0.84, 0.86, 0.90 } }
 -- crest's color instead, and the status icons stand this far off its outer end.
 UF.BARE_ICON_GAP = 3
 UF.CREST_SIZE = 22
+-- The helm as a share of the crest: inside the ring, or alone (its art's helm
+-- is 52 of 64 px, so the helm itself spans the whole crest).
+UF.CREST_EMBLEM = 0.72
+UF.CREST_EMBLEM_BARE = 64 / 52
+-- With Level circle off: the digits and the skull grow into the circle's room.
+UF.LEVEL_BARE_TEXT = 1.2
+UF.LEVEL_BARE_SKULL = 0.8
 -- The level tag on a socket's join (tools/make_socket_art.py): its height and
 -- width as shares of the ring's radius. It wears its own colors, the frame
 -- border's, so the badge's tint is left off it.
@@ -856,14 +863,7 @@ function UF.Build(f, spec)
     if spec.unit == "player" and f.power then
         -- Druid forms hide your mana, so show a thin strip of it along the
         -- bottom of the power bar while they do.
-        f.altMana = Style.Bar(f, nil, media.bars.power)
-        f.altMana:SetFrameLevel(f.power:GetFrameLevel() + 1)
-        if spec.slant then
-            Style.Clip(f, f.altMana:GetStatusBarTexture(), "inner")
-            Style.Clip(f, Style.BarBack(f.altMana), "inner")
-        end
-        f.altMana:SetReverseFill(spec.slant == "left")
-        f.altMana:Hide()
+        f.altMana = UF.CreateAltMana(f, f.power, media.bars.power, spec.slant and true or false, spec.slant == "left")
         UF.CreateCost(f, spec)
     end
     -- The power line a style can hang under the frame, created with the frame
@@ -1788,6 +1788,8 @@ function UF.Layout(f, cfg, text, keepSize)
     f.leaderPicked = UF.PickedSize(cfg.leaderPx, UF.CORNER_CROWN)
     f.rolePicked = UF.PickedSize(cfg.roleSize, UF.CORNER_ICON)
     f.showMarker, f.showClassification = cfg.showMarker, cfg.showClassification
+    f.crestCircle = cfg.crestCircle ~= false
+    f.eliteOutline = cfg.eliteOutline ~= false
     if f.markerSpot then
         -- At a spot (tiles, a party button in corner mode, or moved): small.
         f.markerSize = cfg.markerSize or UF.CORNER_ICON
@@ -1967,6 +1969,7 @@ function UF.Layout(f, cfg, text, keepSize)
     if f.backdrop then UF.LayoutBackdrop(f, cfg, side, cut) end
     f.crestOnTab = not (f.portrait and f.portrait:IsShown())
     f.showLevel, f.showLeader, f.showResting = cfg.showLevel ~= false, cfg.showLeader ~= false, cfg.showResting ~= false
+    f.levelCircle = cfg.levelCircle ~= false
     f.showPvP = cfg.showPvP ~= false
     -- "ring" means on the portrait (the socket's tag on the join), "foot" the
     -- ring's foot (both the frame's corner without one), else a Spots spot.
@@ -2022,6 +2025,7 @@ function UF.Layout(f, cfg, text, keepSize)
         f.crest:SetPoint("CENTER", on, "TOP" .. (outerRight and "RIGHT" or "LEFT"), 0, 0)
         f.crest:SetFrameLevel(f.tab:GetFrameLevel() + 4)
         f.crest:SetSize(UF.CREST_SIZE, UF.CREST_SIZE)
+        UF.CrestLook(f)
     end
     -- Extra texts (Add piece), placed like any piece and written below.
     ns.Texts.Layout(f, cfg)
@@ -2102,7 +2106,7 @@ function UF.CreateCrest(f)
     c.glow = layer("crest-glow.png", "BACKGROUND", 0, 2.0)
     c.disc = layer("crest-disc.png", "ARTWORK", 0, 1.0)
     c.ring = layer("crest-ring.png", "ARTWORK", 1, 1.0)
-    c.emblem = layer("emblem.png", "OVERLAY", 0, 0.72)
+    c.emblem = layer("emblem.png", "OVERLAY", 0, UF.CREST_EMBLEM)
     local b = Style.BORDER
     c.disc:SetVertexColor(b[1], b[2], b[3], 1)
     c:SetScript("OnSizeChanged", function(self, w)
@@ -2119,6 +2123,22 @@ function UF.CreateCrest(f)
     f.tabEdge:Hide()
     c:Hide()
     f.crest = c
+end
+
+-- With Crest circle off the helm stands alone, the size of the whole crest, in
+-- art that carries its own dark edge so it reads on the tab and on the world.
+-- Sized here as well as in OnSizeChanged, which a same-size SetSize never fires.
+function UF.CrestLook(f)
+    local c, circle = f.crest, f.crestCircle ~= false
+    c.disc:SetShown(circle)
+    c.ring:SetShown(circle)
+    c.glow:SetShown(circle)
+    c.emblem:SetTexture(DUI.MEDIA .. (circle and "emblem.png" or "emblem-edged.png"))
+    c.emblem.scale = circle and UF.CREST_EMBLEM or UF.CREST_EMBLEM_BARE
+    local w = c:GetWidth()
+    for _, t in ipairs({ c.glow, c.disc, c.ring, c.emblem }) do
+        t:SetSize(w * t.scale, w * t.scale)
+    end
 end
 
 -- The aggro fill's drawing, kept in one place so the technique can change on
@@ -4018,12 +4038,22 @@ function UF.CreateStatus(f)
     f.status = st
 end
 
+-- Every paint of the level circle goes through here. A texture has one alpha
+-- in game, shared by SetAlpha and its vertex color, so Level circle off rides
+-- in the color's alpha or the next paint (an elite's gold) brings it back.
+function UF.PaintLevelBadge(f, c)
+    local st = f.status
+    st.levelBadgeColor = c
+    st.icons.level:SetVertexColor(c[1], c[2], c[3], f.levelCircle == false and 0 or 1)
+end
+
 -- With a portrait: crown on top, Zzz on the outer shoulder, PvP at the outer
 -- hip (clear of an attached cast bar and swing timers), level at the foot.
 -- Without: crown and Zzz above the name tab, the PvP flag beside the tab, level
 -- at the frame's outer bottom corner.
 function UF.LayoutStatus(f, cfg)
     local st, p = f.status, f.portrait
+    local textPx
     local outerRight = f.spec.slant == "left"
     local out = outerRight and 1 or -1
     local icons = st.icons
@@ -4035,7 +4065,7 @@ function UF.LayoutStatus(f, cfg)
     if f.levelTagged then
         f.levelTagged = nil
         local m = f.levelRing or UF.LEVEL_RING
-        icons.level:SetVertexColor(m[1], m[2], m[3], 1)
+        UF.PaintLevelBadge(f, m)
     end
     -- The crown and role icon at home are nudged from there (leaderX/Y,
     -- roleX/Y), and sized by Corner crown / Role icon size once picked.
@@ -4064,13 +4094,13 @@ function UF.LayoutStatus(f, cfg)
                 icons.level:SetTexture(UF.LEVEL_TAG_FILE)
                 icons.level:SetTexCoord(outerRight and 1 or 0, outerRight and 0 or 1, 0, 1)
                 icons.level:SetSize(UF.LEVEL_TAG_W * z, UF.LEVEL_TAG * z)
-                icons.level:SetVertexColor(1, 1, 1, 1)
+                UF.PaintLevelBadge(f, UF.WHITE)
                 f.levelTagged = true
             end
-            Style.SetTextSize(st.levelText, math.max(8, math.floor(R * 0.25 + 0.5)))
+            textPx = math.max(8, math.floor(R * 0.25 + 0.5))
         else
             icons.level:SetPoint("CENTER", p, "CENTER", 0, -R * 0.9)
-            Style.SetTextSize(st.levelText, math.max(8, math.floor(R * 0.38 + 0.5)))
+            textPx = math.max(8, math.floor(R * 0.38 + 0.5))
         end
         if icons.role then
             local z = f.rolePicked or R * UF.ROLE_SIZE
@@ -4101,7 +4131,7 @@ function UF.LayoutStatus(f, cfg)
         icons.rest:SetPoint(inner, f, outer, gap, 0)
         icons.pvp:SetPoint("BOTTOM" .. inner, f, "BOTTOM" .. outer, gap, 0)
         icons.level:SetPoint("CENTER", f, "BOTTOM" .. outer, 0, 0)
-        Style.SetTextSize(st.levelText, math.max(8, math.floor(R * 0.38 + 0.5)))
+        textPx = math.max(8, math.floor(R * 0.38 + 0.5))
         if icons.role then
             local r = f.rolePicked or z
             icons.role:SetSize(r, r)
@@ -4124,7 +4154,7 @@ function UF.LayoutStatus(f, cfg)
         -- The PvP flag beside the name tab, level with it, on its outer side.
         icons.pvp:SetPoint(inner, f.tab, outer, (outerRight and 1 or -1) * 3, 0)
         icons.level:SetPoint("CENTER", f, "BOTTOM" .. outer, 0, 0)
-        Style.SetTextSize(st.levelText, math.max(8, math.floor(R * 0.38 + 0.5)))
+        textPx = math.max(8, math.floor(R * 0.38 + 0.5))
         if icons.role then
             local z = f.rolePicked or s * 0.9
             icons.role:SetSize(z, z)
@@ -4146,7 +4176,16 @@ function UF.LayoutStatus(f, cfg)
     local nudge = f.levelTagged and UF.LEVEL_NUDGE_TAG or onRing and UF.LEVEL_NUDGE or UF.LEVEL_NUDGE_BARE
     st.levelText:ClearAllPoints()
     st.levelText:SetPoint("CENTER", icons.level, "CENTER", nudge[1], nudge[2])
-    local b = icons.level:GetHeight() * UF.SKULL_SIZE
+    -- Level circle off: the circle (or the set-in portrait's tag) goes see-through
+    -- and stays as the anchor; the digits get a dark edge and the room it left.
+    local bare = f.levelCircle == false
+    UF.PaintLevelBadge(f, st.levelBadgeColor or UF.LEVEL_RING)
+    if st.levelBare ~= bare then
+        st.levelBare = bare
+        Style.DressText(st.levelText, nil, bare and { outline = "OUTLINE" } or nil)
+    end
+    Style.SetTextSize(st.levelText, bare and math.floor(textPx * UF.LEVEL_BARE_TEXT + 0.5) or textPx)
+    local b = icons.level:GetHeight() * (bare and UF.LEVEL_BARE_SKULL or UF.SKULL_SIZE)
     st.skull:SetSize(b, b)
 end
 
@@ -4603,18 +4642,8 @@ function UF.LayoutPowerExtras(f, cfg, text, side, cut, H, free, endPad)
     end
     Style.SetTextSize(f.powerText, psize)
     f.powerText:SetShown(on and cfg.showPowerText == true)
-    -- Druid mana: along the bottom of the power bar, a third of its height.
     if f.altMana then
-        local h = math.max(2, Pixel.Snap(f, cfg.powerHeight * 0.3))
-        f.altMana:ClearAllPoints()
-        f.altMana:SetPoint("BOTTOMLEFT", f.power, "BOTTOMLEFT", 0, 0)
-        f.altMana:SetPoint("BOTTOMRIGHT", f.power, "BOTTOMRIGHT", 0, 0)
-        f.altMana:SetHeight(h)
-        -- Its edge copies the power fill's (laid out just before), flip included.
-        local edge, pc, pu = Style.GetFillAngle(f.power)
-        local pH = f.power:GetHeight()
-        Style.AngleFill(f.altMana, edge, (edge and pH > 0) and pc * h / pH or 0, pu)
-        Style.SetBarColor(f.altMana, Style.PowerColor("MANA"))
+        UF.LayoutAltMana(f.altMana, f.power, cfg.powerHeight)
         f.druidMana = on and cfg.druidMana ~= false
     end
     if f.cost then
@@ -4664,20 +4693,60 @@ function UF.UpdatePower(f, instant)
     DUI.BarFx.SetPower(f.power, token, f.fxWhere, u, UF.FxCfg(f, "power"))
     if f.powerText:IsShown() then UF.WritePower(f.powerText, f.powerFormat, u, f.hideFullPower, f.powerPercentSign) end
     if f.altMana then
-        -- Shown only while your power isn't mana (a form) and you have mana.
-        local shown = f.druidMana and not isSecret(token) and token ~= "MANA" and token ~= nil
-        if shown then
-            local _, class = UnitClass(u)
-            shown = class == "DRUID"
-        end
         -- The druid form bars' mana bar takes its place while it shows.
-        if shown and ns.DruidBars and ns.DruidBars.ShowsMana() then shown = false end
-        f.altMana:SetShown(shown and true or false)
-        if shown then
-            f.altMana:SetMinMaxValues(0, UnitPowerMax(u, MANA))
-            Style.SetBarValue(f.altMana, UnitPower(u, MANA), instant)
-        end
+        UF.UpdateAltMana(f.altMana, f.druidMana and not (ns.DruidBars and ns.DruidBars.ShowsMana()), token, instant)
     end
+end
+
+-- Druid forms hide your mana, so a thin strip of it rides along the bottom of
+-- the power bar while they do: the player frame's, its free power bar's and
+-- the personal display's. holder owns the clip (an angled shell), power is
+-- the bar it sits on.
+function UF.CreateAltMana(holder, power, texture, clip, reverse)
+    local bar = Style.Bar(holder, nil, texture)
+    bar:SetFrameLevel(power:GetFrameLevel() + 1)
+    if clip then
+        Style.Clip(holder, bar:GetStatusBarTexture(), "inner")
+        Style.Clip(holder, Style.BarBack(bar), "inner")
+    end
+    bar:SetReverseFill(reverse and true or false)
+    bar:Hide()
+    return bar
+end
+
+-- Along the bottom of the power bar, a third of its height, its moving edge
+-- copying the power fill's (which must be laid out first), flip included.
+function UF.LayoutAltMana(bar, power, powerHeight)
+    local h = math.max(2, Pixel.Snap(bar, (tonumber(powerHeight) or 0) * 0.3))
+    bar:ClearAllPoints()
+    bar:SetPoint("BOTTOMLEFT", power, "BOTTOMLEFT", 0, 0)
+    bar:SetPoint("BOTTOMRIGHT", power, "BOTTOMRIGHT", 0, 0)
+    bar:SetHeight(h)
+    local edge, pc, pu = Style.GetFillAngle(power)
+    local pH = power:GetHeight()
+    Style.AngleFill(bar, edge, (edge and pH > 0) and pc * h / pH or 0, pu)
+    Style.SetBarColor(bar, Style.PowerColor("MANA"))
+end
+
+-- Shown only while on, your power isn't mana (a form) and you're a druid.
+-- token is the player's power token, which may be secret.
+function UF.UpdateAltMana(bar, on, token, instant)
+    local shown = on and not isSecret(token) and token ~= "MANA" and token ~= nil
+    if shown then
+        local _, class = UnitClass("player")
+        shown = class == "DRUID"
+    end
+    bar:SetShown(shown and true or false)
+    if shown then
+        bar:SetMinMaxValues(0, UnitPowerMax("player", MANA))
+        Style.SetBarValue(bar, UnitPower("player", MANA), instant)
+    end
+    return shown and true or false
+end
+
+-- The strip's value alone, on a plain power change.
+function UF.FeedAltMana(bar)
+    if bar:IsShown() then Style.SetBarValue(bar, UnitPower("player", MANA)) end
 end
 
 -- A plain power change (UNIT_POWER_FREQUENT, every tile, hundreds per second in
@@ -4690,9 +4759,7 @@ function UF.UpdatePowerValue(f)
     local u = f.unitToken
     UF.FeedPower(f, UnitPower(u))
     if f.powerText:IsShown() then UF.WritePower(f.powerText, f.powerFormat, u, f.hideFullPower, f.powerPercentSign) end
-    if f.altMana and f.altMana:IsShown() then
-        Style.SetBarValue(f.altMana, UnitPower(u, MANA))
-    end
+    if f.altMana then UF.FeedAltMana(f.altMana) end
 end
 
 -- The part of the power a cast in progress, or a queued next-swing attack, will
@@ -4883,7 +4950,7 @@ function UF.ApplyCrest(f, c)
         f.crest:SetShown(f.crestShown and not onRing)
         -- With no ring and no tab the frame's own border takes the badge's color
         -- too, until aggro paints it.
-        local edge = (f.crestShown and not onRing and not tabShown) and UF.CREST_COLORS[kind] or nil
+        local edge = (f.crestShown and f.eliteOutline and not onRing and not tabShown) and UF.CREST_COLORS[kind] or nil
         if edge ~= f.eliteEdge then
             f.eliteEdge = edge
             if f.threatShell and not f.threatOn then UF.PaintEliteEdge(f, f.threatShell) end
@@ -4891,7 +4958,7 @@ function UF.ApplyCrest(f, c)
         if f.status then
             local m = f.crestShown and UF.ELITE_RING_COLORS[kind] or UF.LEVEL_RING
             f.levelRing = m
-            if not f.levelTagged then f.status.icons.level:SetVertexColor(m[1], m[2], m[3], 1) end
+            if not f.levelTagged then UF.PaintLevelBadge(f, m) end
         end
         -- The tab's lit top edge. A name row has no shell to edge.
         f.tabEdge:SetShown(f.crestShown and not f.nameRow)

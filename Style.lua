@@ -239,7 +239,7 @@ local DISPLAY = {
     -- tech
     { "blackops", "Black Ops One", "BlackOpsOne", true, cyrillic = "russo" },
     { "audiowide", "Audiowide", "Audiowide", cyrillic = "russo" },
-    { "orbitron", "Orbitron", "Orbitron-Black", cyrillic = "russo" },
+    { "orbitron", "Orbitron", "Orbitron-Black", cyrillic = "russo", noDot = true },
     { "chakra", "Chakra Petch", "ChakraPetch-Bold", cyrillic = "russo" },
     { "rubikmono", "Rubik Mono", "RubikMonoOne", true, cyrillic = true },
     -- Azeroth (none of the bundled fonts with Russian letters is close: the game's own is)
@@ -278,12 +278,21 @@ local DISPLAY = {
 Style.FONT_PICKS = { "expressway", "ptsans", "archivo", "barlow", "fira", "poppins", "lato", "russo", "game", "arialn" }
 Style.FONT_ORDER = { "expressway", "ptsans", "archivo", "barlow", "fira", "poppins", "lato", "inter", "atkinson", "russo" }
 for _, d in ipairs(DISPLAY) do
-    Style.FONTS[d[1]] = { label = d[2], file = FONTS .. d[3] .. ".ttf", display = d[4], cyrillic = d.cyrillic }
+    Style.FONTS[d[1]] = { label = d[2], file = FONTS .. d[3] .. ".ttf", display = d[4], cyrillic = d.cyrillic, noDot = d.noDot }
     Style.FONT_ORDER[#Style.FONT_ORDER + 1] = d[1]
 end
 Style.FONT_ORDER[#Style.FONT_ORDER + 1] = "game"
 Style.FONT_ORDER[#Style.FONT_ORDER + 1] = "arialn"
 Style.FONT = Style.FONTS.expressway.file
+
+-- Whether a font file draws the middle dot (a font marked noDot draws a box for it).
+-- Fonts that aren't Daylight UI's are taken to have it.
+function Style.HasDot(file)
+    for _, f in pairs(Style.FONTS) do
+        if f.file == file then return f.noDot ~= true end
+    end
+    return true
+end
 
 -- Clients whose own text is in the Russian alphabet.
 Style.CYRILLIC_LOCALES = { ruRU = true }
@@ -2142,6 +2151,25 @@ function Style.Slant(frame, side, cut, ref, under)
     if s then Style.LayoutShell(s) else Style.LayoutSlant(frame) end
 end
 
+-- Textures laid over another one (Style.ClipLike): source texture -> { [over] = true },
+-- and each follower's source, so a second ClipLike moves it.
+local likeOf = setmetatable({}, { __mode = "k" })
+local likeSource = setmetatable({}, { __mode = "k" })
+
+-- Takes a texture's clip off a frame, with the masks that clip put on it.
+local function unclip(frame, tex)
+    local sl = slantOf[frame]
+    if not sl then return end
+    for i, had in ipairs(sl.clips) do
+        if had.tex == tex then
+            for _, m in pairs(had.masked or {}) do tex:RemoveMaskTexture(m) end
+            for _, m in pairs(had.stopped or {}) do tex:RemoveMaskTexture(m) end
+            table.remove(sl.clips, i)
+            return
+        end
+    end
+end
+
 -- inset: the line the texture stays inside. until (optional): a deeper line it
 -- stops at, making it a strip between the two (a name, or a function
 -- returning one). only (optional): "left" or "right" for a piece that belongs
@@ -2155,19 +2183,36 @@ function Style.Clip(frame, tex, inset, until_, only)
         sl = { clips = {} }
         slantOf[frame] = sl
     end
+    local found
     for _, had in ipairs(sl.clips) do
         if had.tex == tex then
             had.inset, had.until_, had.only = inset, until_, only
             clipOf[tex] = { frame = frame, clip = had }
-            return
+            found = true
+            break
         end
     end
-    local clip = { tex = tex, inset = inset, until_ = until_, only = only }
-    sl.clips[#sl.clips + 1] = clip
-    clipOf[tex] = { frame = frame, clip = clip }
+    if not found then
+        local clip = { tex = tex, inset = inset, until_ = until_, only = only }
+        sl.clips[#sl.clips + 1] = clip
+        clipOf[tex] = { frame = frame, clip = clip }
+    end
+    -- Textures laid over this one follow it, also when it was clipped only after
+    -- they asked: a fill clipped later (an end turned angled, a bar used again)
+    -- left them square. One moved to another frame leaves the old one, or it
+    -- would wear both frames' masks.
+    local like = likeOf[tex]
+    if like then
+        for over in pairs(like) do
+            local was = clipOf[over]
+            if was and was.frame ~= frame then unclip(was.frame, over) end
+            Style.Clip(frame, over, inset, until_, only)
+        end
+    end
 end
 
 -- Move a texture's clip to other named lines. Pass only the fields that change.
+-- Textures laid over it (Style.ClipLike) move with it.
 function Style.ClipSpan(tex, inset, until_, only)
     local c = clipOf[tex]
     if not c then return end
@@ -2175,16 +2220,25 @@ function Style.ClipSpan(tex, inset, until_, only)
     if inset ~= nil then clip.inset = inset end
     if until_ ~= nil then clip.until_ = until_ end
     if only ~= nil then clip.only = only end
+    for over in pairs(likeOf[tex] or {}) do Style.ClipSpan(over, inset, until_, only) end
     return clip.inset, clip.until_
 end
 
 -- Clips a texture laid over another (a bar's fill) the same way, now and at
--- every layout. Does nothing if tex isn't clipped (yet).
+-- every layout. If tex isn't clipped yet, over takes the clip as soon as tex
+-- does, and follows it from then on.
 function Style.ClipLike(over, tex)
+    local old = likeSource[over]
+    if old and old ~= tex and likeOf[old] then likeOf[old][over] = nil end
+    likeSource[over] = tex
+    likeOf[tex] = likeOf[tex] or setmetatable({}, { __mode = "k" })
+    likeOf[tex][over] = true
     local c = clipOf[tex]
     if not c then return end
     -- Asked again, it follows the fill's clip as it is now (Style.Clip keeps one
     -- entry per texture and frame).
+    local was = clipOf[over]
+    if was and was.frame ~= c.frame then unclip(was.frame, over) end
     Style.Clip(c.frame, over, c.clip.inset, c.clip.until_, c.clip.only)
     Style.LayoutSlant(c.frame)
 end
@@ -3344,6 +3398,8 @@ function Style.Outline()
 end
 
 local flagsOf = setmetatable({}, { __mode = "k" })
+-- A text's own shadow strength (DressText opts.shadow), for small text over busy art.
+local shadowOf = setmetatable({}, { __mode = "k" })
 
 local fontSlot = setmetatable({}, { __mode = "k" }) -- text -> its slot (Media.RegisterSlot)
 
@@ -3541,7 +3597,7 @@ function Style.ApplyFont(fs)
     local g = general()
     local file = fontOf[fs] or Style.FontFile(fontSlot[fs])
     local size, flags = (textSize[fs] or 12) * g.fontScale, flagsOf[fs] or Style.Outline()
-    local shadow = g.textShadow == false and 0 or Style.TEXT_SHADOW[3]
+    local shadow = g.textShadow == false and 0 or shadowOf[fs] or Style.TEXT_SHADOW[3]
     Style.SetFace(fs, file, size, flags, shadow)
     fs:SetShadowColor(0, 0, 0, shadow)
     gaveFile[fs], gaveSize[fs], gaveFlags[fs], gaveShadow[fs] = file, size, flags, shadow
@@ -3555,7 +3611,7 @@ local function repaintFont(fs)
     if gaveFile[fs] == (fontOf[fs] or Style.FontFile(fontSlot[fs]))
         and gaveSize[fs] == (textSize[fs] or 12) * g.fontScale
         and gaveFlags[fs] == (flagsOf[fs] or Style.Outline())
-        and gaveShadow[fs] == (g.textShadow == false and 0 or Style.TEXT_SHADOW[3]) then return end
+        and gaveShadow[fs] == (g.textShadow == false and 0 or shadowOf[fs] or Style.TEXT_SHADOW[3]) then return end
     Style.ApplyFont(fs)
 end
 
@@ -3570,7 +3626,8 @@ end
 -- size nil keeps the size it had (Daylight UI's or the game's). opts: outline (flags
 -- instead of the Outline setting, "" for an edit box), slot (a slot's font,
 -- Media.RegisterSlot), untracked (set once, for text on the client's locked
--- aura buttons that a repaint must not touch).
+-- aura buttons that a repaint must not touch), shadow (the shadow's strength
+-- instead of the usual soft one, for small text over bright icons).
 function Style.DressText(fs, size, opts)
     if type(fs) ~= "table" or type(fs.SetFont) ~= "function" then return end
     if size == nil then
@@ -3583,6 +3640,7 @@ function Style.DressText(fs, size, opts)
     textSize[fs] = size
     flagsOf[fs] = opts and opts.outline or nil
     if opts and opts.slot then fontSlot[fs] = opts.slot end
+    shadowOf[fs] = opts and opts.shadow or nil
     fs:SetShadowOffset(Style.TEXT_SHADOW[1], Style.TEXT_SHADOW[2])
     Style.ApplyFont(fs)
     if opts and opts.untracked then textSize[fs] = nil end

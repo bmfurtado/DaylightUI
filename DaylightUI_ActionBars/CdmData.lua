@@ -1522,7 +1522,7 @@ function Data.SetSpellValue(set, id, key, value)
     elseif spec.sound then
         if not DUI.Sound.IsAlert(value) then return false end
     elseif spec.glow then
-        if value ~= "ring" and not DUI.Motion.GLOW_STYLES[value] then return false end
+        if value ~= "ring" and not DUI.Widgets.SIGNALS[value] and not DUI.Motion.GLOW_STYLES[value] then return false end
     elseif spec.barFx then
         if value ~= "group" and value ~= "none" and not DUI.BarFx.STYLES[value] then return false end
     else

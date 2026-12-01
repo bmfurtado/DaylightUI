@@ -674,6 +674,55 @@ T.test("bags: a new item keeps a small dot until hovered", function()
     _G.C_NewItems = nil
 end)
 
+-- A player saw the frame rate drop while running the mouse over bag items, and
+-- a 52 ms hitch on a hover. The game's bag button clears the item's new flag on
+-- every enter and tooltip refresh (ContainerFrameItemButtonMixin:OnUpdate,
+-- C_NewItems.RemoveNewItem), and the flags changing fires BAG_NEW_ITEMS_UPDATED.
+-- That refilled every slot of the bag, and the hovered slot's tooltip with it.
+T.test("bags: a new flag cleared by a hover refills that slot alone, never the tooltip", function()
+    local ns = login()
+    local newSlots = {}
+    _G.C_NewItems = { IsNewItem = function(bag, slot) return newSlots[bag .. ":" .. slot] == true end }
+    open(ns)
+    local Items, B = ns.Items, ns.Bags
+    world.items[0][7] = { iconFileID = 307, stackCount = 1, quality = 2, hyperlink = "|Hitem:307|h", itemID = 307 }
+    world.items[0][8] = { iconFileID = 308, stackCount = 1, quality = 2, hyperlink = "|Hitem:308|h", itemID = 308 }
+    newSlots["0:7"] = true
+    stub.FireEvent("BAG_UPDATE", 0); stub.FireEvent("BAG_UPDATE_DELAYED"); stub.RunTimers()
+    local green, late = B.buttons[0][7], B.buttons[0][8]
+    T.truthy(Items.Parts(green).newDot:IsShown(), "new loot has its dot")
+    -- The mouse rests on it and its tooltip shows.
+    local tip = GameTooltip
+    local realOwner, realShown = tip.GetOwner, tip.IsShown
+    tip.GetOwner = function() return green end
+    tip.IsShown = function() return true end
+    local refreshed = 0
+    green.UpdateTooltip = function() refreshed = refreshed + 1 end
+    green:GetScript("OnEnter")(green)
+    local fills, fill = {}, Items.Fill
+    Items.Fill = function(btn, ...) fills[#fills + 1] = btn; return fill(btn, ...) end
+    -- The game clears the hovered item's flag and says so.
+    newSlots["0:7"] = nil
+    stub.FireEvent("BAG_NEW_ITEMS_UPDATED"); stub.RunTimers()
+    T.eq(#fills, 1, "one slot filled again, not the whole bag")
+    T.eq(fills[1], green, "the hovered one, whose flag changed")
+    T.eq(refreshed, 0, "its tooltip isn't filled again: the same item")
+    -- Every refresh after clears nothing more.
+    fills = {}
+    stub.FireEvent("BAG_NEW_ITEMS_UPDATED"); stub.RunTimers()
+    T.eq(#fills, 0, "no flag changed: nothing filled")
+    -- A flag the game sets a moment after the item landed still marks it.
+    newSlots["0:8"] = true
+    stub.FireEvent("BAG_NEW_ITEMS_UPDATED"); stub.RunTimers()
+    T.eq(#fills, 1, "only the newly flagged slot")
+    T.truthy(Items.Parts(late).newDot:IsShown(), "and it gets its dot")
+    Items.Fill = fill
+    tip.GetOwner, tip.IsShown = realOwner, realShown
+    green.UpdateTooltip = nil
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    _G.C_NewItems = nil
+end)
+
 T.test("bags: a slot's hover ring settles after a shine and when the bag closes", function()
     local ns = login()
     _G.C_NewItems = { IsNewItem = function(bag, slot) return slot == 7 end }
@@ -2465,6 +2514,59 @@ T.test("bags: soul shards (which don't stack) show as one stack, with the count;
     stub.RunTimers()
     T.eq(first.dluiCount, 3, "shards stack even with combining off")
     T.truthy(B.buttons[1][1]:IsShown(), "while Bread shows apart")
+end)
+
+-- Ticket: Soul Shards in a group of the player's own showed one by one, out in
+-- the world, with Stack Soul Shards on. The only thing that turns the pile off
+-- with the setting on is a trade, mailbox or auction house still counted as
+-- open. The game's own windows close on PLAYER_INTERACTION_MANAGER_FRAME_HIDE
+-- (PlayerInteractionFrameManager.lua), and a loading screen ends any visit, so
+-- a close event the client skipped must not keep them apart until a reload.
+T.test("bags: soul shards pile again once the mailbox, auction house or trade is over, even without its close event", function()
+    local ns = login({ view = "categories" })
+    categoryWorld()
+    world.class[6265] = 15
+    world.maxStack[6265] = 1
+    for _, s in ipairs({ 3, 4, 5 }) do
+        world.items[1][s] = { iconFileID = 134075, stackCount = 1, quality = 1, hyperlink = "|Hitem:6265|h", itemID = 6265, itemName = "Soul Shard" }
+    end
+    -- The player's own group, holding only what was moved into it.
+    local Cat = ns.Categories
+    local key = Cat.AddCustom("Soul Shards")
+    Cat.Pin(6265, key)
+    -- The game's values (PlayerInteractionManagerConstantsDocumentation).
+    local kinds = Enum.PlayerInteractionType or {}
+    Enum.PlayerInteractionType = kinds
+    kinds.TradePartner, kinds.MailInfo, kinds.Auctioneer = 1, 17, 21
+    open(ns); ns.Relayout(); ns.FillAll()
+    local B = ns.Bags
+    local first = B.buttons[1][3]
+    T.eq(first.dluiCount, 3, "one pile in the player's own group")
+    T.falsy(B.buttons[1][4]:IsShown())
+    -- At the mailbox they show apart; the visit ends with the game's own close
+    -- signal and no MAIL_CLOSED.
+    stub.FireEvent("MAIL_SHOW"); stub.RunTimers()
+    T.truthy(B.buttons[1][4]:IsShown(), "apart at the mailbox")
+    stub.FireEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", kinds.MailInfo); stub.RunTimers()
+    T.eq(first.dluiCount, 3, "a pile again once the mailbox is gone")
+    T.falsy(B.buttons[1][4]:IsShown(), "the other shards fold into it again")
+    -- The same for the auction house.
+    stub.FireEvent("AUCTION_HOUSE_SHOW"); stub.RunTimers()
+    T.truthy(B.buttons[1][4]:IsShown(), "apart at the auction house")
+    stub.FireEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", kinds.Auctioneer); stub.RunTimers()
+    T.eq(first.dluiCount, 3, "a pile again after the auction house")
+    -- Another interaction ending (a vendor) leaves an open mailbox alone.
+    stub.FireEvent("MAIL_SHOW"); stub.RunTimers()
+    stub.FireEvent("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 5); stub.RunTimers()
+    T.truthy(B.buttons[1][4]:IsShown(), "still apart while the mailbox stays")
+    stub.FireEvent("MAIL_CLOSED"); stub.RunTimers()
+    -- A trade cut off by a loading screen.
+    stub.FireEvent("TRADE_SHOW"); stub.RunTimers()
+    T.truthy(B.buttons[1][4]:IsShown(), "apart in a trade")
+    stub.FireEvent("PLAYER_ENTERING_WORLD", false, false); stub.RunTimers()
+    T.eq(first.dluiCount, 3, "a pile again after the loading screen")
+    T.falsy(B.buttons[1][4]:IsShown())
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("bags: groups flow with headings; a heading folds its group; dropping an item on one pins it", function()

@@ -1259,6 +1259,16 @@ T.test("rich tooltip: with a weapon in each hand each compare says which hand, t
     worn = {}
     shop(a, "Item-other", "Polished Zweihander")
     T.eq(stub.Text(Panel.Get(a).items[1].list[1].text), "EQUIPPED")
+    -- Two compares with no off hand (two rings, two trinkets): nothing is read
+    -- on the frames they show, as a player's frame rate dropped while comparing.
+    shop(b, "Item-other2", "Band of the Unicorn")
+    local reads = 0
+    local pointA, pointB = a.GetPoint, b.GetPoint
+    a.GetPoint = function(...) reads = reads + 1; return pointA(...) end
+    b.GetPoint = function(...) reads = reads + 1; return pointB(...) end
+    update(); update()
+    a.GetPoint, b.GetPoint = pointA, pointB
+    T.eq(reads, 0, "no hand to put in order: the compares' points aren't read")
     _G.ItemLocation, C_Item.GetItemGUID, C_Item.DoesItemExist = oldLoc, oldGuid, oldExists
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
@@ -2474,6 +2484,53 @@ T.test("rich tooltip: a corpse handed back as its nameplate token is read throug
     tip:Hide()
     tip.GetUnit = getUnit
     stub.units.nameplate3 = nil
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Seen again after both fixes above: the level right, the face still blank on
+-- every unlooted corpse, and fine on the next mob of the same kind. A guess at
+-- the client, not seen: a face it hasn't drawn yet comes back blank on the
+-- first ask and is ready a moment later with no event, and nothing rebuilds a
+-- corpse's card until looting refills it. Here every ask is blank until the
+-- face is ready, and no event says when it is.
+T.test("rich tooltip: a corpse's face that isn't ready on the first ask is asked for again", function()
+    local _, Panel = login("rich")
+    _G.CORPSE = "Corpse"
+    boar({ dead = true, level = 12, health = 0, pct = 0 })
+    local real = _G.SetPortraitTexture
+    local ready = false
+    _G.SetPortraitTexture = function(tex, unit, square)
+        if not ready then
+            tex.__portraitUnit = nil
+            return
+        end
+        return real(tex, unit, square)
+    end
+    local tip = GameTooltip
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    tip.__unit = "mouseover"
+    tip:AddLine("Ridgeback Boar")
+    tip:AddLine("Level 12")
+    tip:AddLine("Corpse")
+    local data = { type = Enum.TooltipDataType.Unit, lines = { {}, {}, {} } }
+    for _, fn in ipairs(post.ALL or {}) do fn(tip, data) end
+    for _, fn in ipairs(post[data.type] or {}) do fn(tip, data) end
+    tip:Show()
+    update()
+    local p = Panel.Get(tip)
+    local art = p.items[1].icon.art
+    T.isnil(art.__portraitUnit, "blank on the first ask")
+    ready = true
+    stub.RunTimersOnce()
+    T.eq(art.__portraitUnit, "mouseover", "its face once the client has it")
+    T.truthy(art.__portraitSquare, "still square")
+    -- Gone: nothing is drawn on a card no one sees, and the asks stop.
+    tip:Hide()
+    art.__portraitUnit = nil
+    stub.RunTimers()
+    T.isnil(art.__portraitUnit, "nothing once the card is gone")
+    T.falsy(p.faceWaiting, "no timer left waiting")
+    _G.SetPortraitTexture = real
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -4220,3 +4277,98 @@ T.test("rich tooltip: a profession result refilled every frame keeps auction lin
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
+
+-- The game's compare fill (TooltipComparisonManager): both compare tooltips
+-- are owned by the item's tooltip first, then each is filled with
+-- ProcessInfo in append mode, which shows it right after the post-calls
+-- (TooltipDataHandlerMixin:InternalProcessInfo), and only then gets the
+-- stat changes. AnchorShoppingTooltips ends it with SetShown on both.
+local function gameCompare(worn)
+    local shops = GameTooltip.shoppingTooltips
+    for _, tip in ipairs(shops) do tip:SetOwner(GameTooltip, "ANCHOR_NONE"); tip:ClearAllPoints() end
+    for i, tip in ipairs(shops) do
+        local w = worn[i]
+        if w then
+            tip:ClearLines()
+            tip.CompareHeader:Show()
+            tip.CompareHeader.Label:SetText("Equipped")
+            local own = {}
+            for k, t in ipairs(w.lines) do
+                if type(t) == "table" then tip:AddDoubleLine(t[1], t[2], unpack(t[3] or { 1, 1, 1 })) else tip:AddLine(t) end
+                own[k] = { lineIndex = k }
+            end
+            tip.__link = w.link
+            local info = { append = true, tooltipData = { type = Enum.TooltipDataType.Item, hyperlink = w.link, lines = own } }
+            tip.infoList = { info }
+            tip.processingInfo = info
+            for _, fn in ipairs(post.ALL or {}) do fn(tip, info.tooltipData) end
+            for _, fn in ipairs(post[Enum.TooltipDataType.Item] or {}) do fn(tip, info.tooltipData) end
+            tip:Show()
+            if w.changes then
+                tip:AddLine(" ")
+                tip:AddLine(ITEM_DELTA_DESCRIPTION, 1, 0.82, 0)
+                for _, c in ipairs(w.changes) do tip:AddLine(c) end
+            end
+        end
+    end
+    shops[1]:SetShown(worn[1] ~= nil)
+    shops[2]:SetShown(worn[2] ~= nil)
+end
+
+-- An item that compares against two worn ones (rings, trinkets, two weapons).
+-- The game shows each compare tooltip before it adds the stat changes, then
+-- shows it again: built at both, each refill cost two full cards, and moving
+-- from item to item with Shift held dropped the frame rate.
+T.test("rich tooltip: two compare tooltips are built once per fill and not again on a refill", function()
+    local _, Panel = login("rich")
+    items()
+    local RI = stub.tooltip.RichItems
+    local slots = { CreateFrame("Button", nil, UIParent), CreateFrame("Button", nil, UIParent) }
+    local cur
+    local own = GameTooltip.SetOwner
+    GameTooltip.SetOwner = function(self, _, anchor) return own(self, cur, anchor) end
+    local worn = {
+        { link = "legplates", lines = LEGPLATES, changes = CHANGES },
+        { link = "sword", lines = { { "Outlaw Sabre", nil, { 0, 0.439, 0.867 } }, "One-Hand" } },
+    }
+    local function show(i)
+        GameTooltip:Hide()
+        cur = slots[i]
+        stub.MouseEnter(cur)
+        fillItem(GameTooltip, i == 1 and "greaves" or "legplates", i == 1 and GREAVES or LEGPLATES)
+        gameCompare(worn)
+        update()
+    end
+    local built = 0
+    local orig = RI.Build
+    RI.Build = function(...) built = built + 1; return orig(...) end
+    show(1)
+    T.eq(built, 3, "the item and each compare built once")
+    local p = Panel.Get(ShoppingTooltip1)
+    local chips = 0
+    for _, it in ipairs(p.items) do if it.kind == "tags" then chips = chips + 1 end end
+    T.eq(chips, 2, "the stat changes are in the compare's card")
+    -- Resting on it: the slot refills everything five times a second.
+    built = 0
+    for _ = 1, 3 do
+        stub.Advance(0.2)
+        GameTooltip:Hide()
+        fillItem(GameTooltip, "greaves", GREAVES)
+        gameCompare(worn)
+        update()
+    end
+    T.eq(built, 0, "a refill builds nothing")
+    -- To another item: its card is new, the same worn ones aren't built twice.
+    built = 0
+    stub.MouseLeave(slots[1])
+    stub.Advance(0.1)
+    show(2)
+    T.truthy(built <= 3, "at most one build each, got " .. built)
+    RI.Build = orig
+    GameTooltip.SetOwner = own
+    for _, tip in ipairs({ GameTooltip, ShoppingTooltip1, ShoppingTooltip2 }) do
+        local c = Panel.Get(tip)
+        T.truthy(c and c:IsShown() and not c.chrome, tip:GetName() .. " card shows")
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)

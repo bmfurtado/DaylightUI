@@ -160,10 +160,8 @@ end
 
 function Saved.Start()
     DUI.On("BagsSaved", Saved.ForgetCounts)
-    local TDP, types = TooltipDataProcessor, Enum and Enum.TooltipDataType
-    if not tipHooked and type(TDP) == "table" and type(TDP.AddTooltipPostCall) == "function" and types and types.Item then
-        tipHooked = true
-        TDP.AddTooltipPostCall(types.Item, function(tip, data) DUI.SafeCall(Saved.OnTip, tip, data) end)
+    if not tipHooked then
+        tipHooked = DUI.Tips.OnFill("Item", function(tip, data) DUI.SafeCall(Saved.OnTip, tip, data) end)
     end
     -- Nothing new is saved while the viewer is off (Viewer.On).
     DUI.RegisterEvent("PLAYER_LOGOUT", function()
@@ -256,6 +254,11 @@ local function where(bags, bank)
     return out
 end
 
+-- Items every character carries, where a list of alts would say nothing.
+local NO_COUNTS = {
+    [6948] = true, -- Hearthstone
+}
+
 -- How many of an item each character has, under its tooltip: whenever some
 -- are somewhere other than this character's bags (its bank, the account bank,
 -- another character). The game's tooltip never says what a bank holds, and
@@ -266,6 +269,7 @@ function Saved.OnTip(tip, data)
     if type(viewer) == "table" and viewer.tipCounts == false then return end
     local id = data.id
     if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+    if NO_COUNTS[id] then return end
     local s = savedCounts()
     local bank = s.bank[id] and s.bank[id].n or 0
     local account = s.account[id] and s.account[id].n or 0

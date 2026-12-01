@@ -1,3 +1,59 @@
+# DaylightUI 2.5.4
+
+Friendly plates just for your group, Auctionator prices for profession profit, Pawn works again, and lots of fixes.
+
+## New
+- Nameplates: Show friendly player plates only for your party or raid (Friendly page)
+- Professions: Profit can use Auctionator's scan prices (Professions options)
+- Bags: Quest items no quest needs anymore fade with a check; search "done" finds them (new profiles, or switch it on under Item icons)
+- Unit frames: Switches to drop the circle behind the elite crest and the level, and the elite outline
+- Cooldown Manager: Turn off the game's proc glow per spell, and rename layouts in the editor or on import
+- Group finder: List yourself remembers the playstyle you picked last
+- Chat: With short tags on, the typing box shows the channel short too: [G]
+
+## Changed
+- Target frame: A sharper horned helm on the elite and rare crest
+- Bags: The Hearthstone's tooltip no longer lists every character carrying one
+
+## Fixed
+- Tooltip: Pawn reads item stats again with short stats and rich tooltips on
+- Tooltip: Rich tooltips no longer stutter when comparing rings or trinkets, and a dead mob's face no longer stays blank
+- Cooldown Manager: The proc glow is the game's own ring again, as before 2.5.3
+- Cooldown Manager: Overpower lights only when your own attack is dodged, not other players'
+- Cooldown Manager: The "Only when something changes" fade, Arcane Blast's stack timer, and Move forward going the wrong way
+- Unit frames: Target portraits no longer show the wrong face in fights, and battleground raid frames show incoming heals on everyone again
+- Social: Adding a friend or changing your status from a right-click menu no longer fails with "Interface action failed"
+- Quests: The quest list sits below the meter windows under the minimap again
+- Chat: In battlegrounds, dungeons and raids, whisper boxes keep what you typed and say how to whisper anyway
+- Bags: Soul Shards and stacks no longer stay split after the mailbox or a trade, and late item pictures show up
+- Group finder: Every group shows its roles, including Upper Blackrock Spire and raid groups
+- Little touches: Passive auras like thorns no longer show as a big defensive icon on plates, a faint line no longer pokes past angled plate ends, XP and reputation details stay on screen, dimmed loot roll buttons say why, and the Soul Shards tooltip says when no soul bag is found
+
+# DaylightUI 2.5.3
+
+Tanks see mobs another tank holds in teal, druids keep their mana in forms, new Cooldown Manager glows, and a Mac crash fixed.
+
+## New
+- Nameplates: Tanks: a mob another tank is holding turns teal instead of yellow, so you can tell it from a loose add
+- Personal display: Druids see their mana as a thin strip on the personal display in cat or bear form
+- Cooldown Manager: Brighter glows, and six new glow shapes to pick from: Brackets, Ticks, Ripple, Band, Chase and Dashes
+- Spoken: Spoken's windows and dialogs wear the Daylight UI look (thanks Benjamin)
+
+## Fixed
+- Character: Picking or making an equipment set in Daylight UI's character window no longer crashes the game on Mac
+- Action bars: Paladins, hunters and other classes with auras or aspects: the action bars no longer redraw over and over, costing frame rate
+- Action bars: Rogues: your bar always swaps to your Stealth buttons when you enter Stealth
+- Action bars: A button can have a second key again: open Bind keys (/kb), pick Key 2 and press a key over it
+- Bags: Running the mouse over new loot in your bags no longer makes your frame rate dip
+- Cooldown Manager: A buff someone else put on you, like Battle Shout, set to hide no longer reappears when a fight starts
+- Quests: The quest arrow and marker no longer keep leading to a quest you've stopped tracking
+- Flight timer: The flight timer no longer says you're almost there when you still have minutes to fly
+- Whisper: Shift-clicking an item, quest or spell while typing a whisper puts its link in your reply
+- Game menu: The Escape menu keeps Daylight UI's look when first opened in a fight
+- Damage meter: A meter window under the minimap joins it and slides with it, and the chat no longer jumps as it does
+- Little touches: Easier-to-read keybinds on bright icons, amber zone names in unclaimed land, no stray line by the elite dragon, no old speech bubble lines, and micro menu buttons that stop glowing (thanks bmfurtado)
+- Translations: More of Daylight UI is in Simplified Chinese (thanks Levis)
+
 # DaylightUI 2.5.2
 
 Color a warrior's rage by stance, switch back to the game's quest tracker, and a Social window that does everything the game's own does.

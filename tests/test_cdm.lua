@@ -1437,8 +1437,15 @@ local function fxWorld()
     return DUI, AB, set, ess, bars
 end
 
--- A glow piece's color: the solid end of its fade, else its plain color.
+-- A glow's color: a glow frame's right-hand color, else a piece's solid end of its
+-- fade, else its plain color.
 local function glowRGB(t)
+    -- The game's ring paints its own texture; the shapes and lights keep their colors.
+    if t.parts and t.parts.mid.clip:IsShown() then t = t.tex end
+    if t.glowColors then
+        local c = t.glowColors[2] or t.glowColors[1]
+        return { c[1], c[2], c[3] }
+    end
     local gr = t.__gradient
     if gr then
         local c = (gr[2].a or 0) > (gr[3].a or 0) and gr[2] or gr[3]
@@ -1624,6 +1631,140 @@ end
 
 -- Cooldown events are handled once, the frame after a burst.
 local function cdEvent() stub.FireEvent("SPELL_UPDATE_COOLDOWN"); stub.RunTimers() end
+
+-- The glow shapes (W.SIGNALS): picked as a spell's glow Style, like the ring.
+
+-- A texture's box in its item's terms (x right, y up, the item's top left at 0, 0).
+local function sigBox(t, fw, fh)
+    local point, _, rel, x, y = t:GetPoint(1)
+    local w, h = t:GetSize()
+    local rx, ry = 0, 0
+    if rel == "CENTER" then rx, ry = fw / 2, -fh / 2 end
+    x, y = x + rx, y + ry
+    local l, top
+    if point == "TOPLEFT" then l, top = x, y
+    elseif point == "TOPRIGHT" then l, top = x - w, y
+    elseif point == "BOTTOMLEFT" then l, top = x, y + h
+    elseif point == "BOTTOMRIGHT" then l, top = x - w, y + h
+    else l, top = x - w / 2, y + h / 2 end
+    return l, top, l + w, top - h
+end
+
+-- The strips and halo pieces a shape shows on a glow frame.
+local function sigPieces(g)
+    local out = {}
+    for _, pool in ipairs({ g.glowStrips or {}, g.glowHaloEdges or {}, g.glowHaloCorners or {} }) do
+        for _, t in ipairs(pool) do if t:IsShown() then out[#out + 1] = t end end
+    end
+    return out
+end
+
+-- Runs a glow's own clock until it rests (or stands still).
+local function sigSettle(g, seconds)
+    local d = g.glowDriver
+    local left = seconds or 4.3
+    while d and left > 0 and d:IsShown() do
+        d.__scripts.OnUpdate(d, 0.05)
+        left = left - 0.05
+    end
+end
+
+-- The shape lit on an item, nil when none.
+local function shapeOf(Fx, item)
+    local g = Fx.GlowFrame(item)
+    return Fx.GlowShown(item) and g and g.glowLive and g.glowStyle or nil
+end
+
+-- Piece 11 (an icon) glows when ready, piece 21 (a bar of 200x20) while its buff
+-- is up. pick(key) sets both to that Style and lights them.
+local function shapeWorld()
+    local DUI, AB, set, ess, bars = fxWorld()
+    local cds = withCooldowns(ess)
+    bars[1]:SetSize(200, 20)
+    local Fx, D = AB.CdmEffects, AB.CdmData
+    set.pieces[11].readyGlow = true
+    set.pieces[21].upGlow = true
+    cds[111] = { duration = 8, isOnGCD = false }
+    pass(AB)
+    local function pick(key)
+        T.eq(D.SetSpellValue(set, 11, "glowStyle", key), true, key .. " is a Style")
+        T.eq(D.SetSpellValue(set, 21, "glowStyle", key), true)
+        pass(AB)
+        cds[111] = { duration = 0 }; cdEvent()
+        Fx.SetDown(bars[1], set.pieces[21], false, nil)
+    end
+    return DUI, AB, set, ess, bars, pick
+end
+
+T.test("cdm glow: each shape is a Style a spell can pick, on icons and bars", function()
+    local DUI, AB, set, ess, bars, pick = shapeWorld()
+    local Fx = AB.CdmEffects
+    for _, key in ipairs(DUI.Widgets.SIGNAL_ORDER) do
+        pick(key)
+        T.eq(shapeOf(Fx, ess[1]), key, key .. " on an icon")
+        T.eq(shapeOf(Fx, bars[1]), key, key .. " on a bar")
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm glow: every shape sits outside the item and inside the game glow's reach", function()
+    local DUI, AB, set, ess, bars, pick = shapeWorld()
+    local Fx = AB.CdmEffects
+    for _, key in ipairs(DUI.Widgets.SIGNAL_ORDER) do
+        pick(key)
+        for _, item in ipairs({ ess[1], bars[1] }) do
+            local g = Fx.GlowFrame(item)
+            sigSettle(g)
+            local w, h = item:GetWidth(), item:GetHeight()
+            local reach = Fx.GLOW_PAD * math.min(w, h) + 0.01
+            local pieces = sigPieces(g)
+            T.truthy(#pieces > 0, key .. " draws")
+            for _, t in ipairs(pieces) do
+                local _, rel = t:GetPoint(1)
+                T.eq(rel, item, "drawn round the item")
+                local l, top, r, bot = sigBox(t, w, h)
+                T.truthy(l >= -reach and r <= w + reach and top <= reach and bot >= -h - reach,
+                    key .. " stays inside the game glow's reach on a " .. w .. " wide item")
+                local ox = math.min(r, w) - math.max(l, 0)
+                local oy = math.min(top, 0) - math.max(bot, -h)
+                T.truthy(ox <= 0.01 or oy <= 0.01, key .. " draws nothing over the item")
+            end
+        end
+    end
+end)
+
+T.test("cdm glow: a bar gets no end ticks", function()
+    local DUI, AB, set, ess, bars, pick = shapeWorld()
+    local Fx = AB.CdmEffects
+    pick("tap")
+    local g = Fx.GlowFrame(bars[1])
+    sigSettle(g)
+    for _, t in ipairs(sigPieces(g)) do
+        local l, _, r = sigBox(t, 200, 20)
+        T.truthy(l >= 0 and r <= 200, "every tick sits on the top or bottom, none on an end")
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm glow: a steady glow leaves no per-frame driver", function()
+    local DUI, AB, set, ess, bars, pick = shapeWorld()
+    local Fx = AB.CdmEffects
+    pick("band")
+    for _ = 1, 10 do stub.RunOnUpdate(Fx.glowDriver, 0.1) end
+    T.isnil(Fx.glowDriver.__scripts.OnUpdate, "the fade is done")
+    for _, item in ipairs({ ess[1], bars[1] }) do
+        local g = Fx.GlowFrame(item)
+        T.falsy(g.glowDriver:IsShown(), "its clock stopped")
+        T.truthy(#sigPieces(g) > 0, "and it still shows")
+    end
+    -- Motion off: a moving shape rests and stands still.
+    DUI:Set("general", "motion", false)
+    pick("dash")
+    T.falsy(Fx.GlowFrame(ess[1]).glowDriver:IsShown(), "the dashes stand still")
+    T.truthy(#sigPieces(Fx.GlowFrame(ess[1])) > 0)
+    DUI:Set("general", "motion", true)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
 
 T.test("cdm text: numbers off and sized, count spot, low-time color; back on release", function()
     local DUI, AB, set, ess = fxWorld()
@@ -2108,7 +2249,7 @@ T.test("cdm effects: glow when usable (Revenge after a block), off cooldown only
     stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers()
     T.truthy(Fx.GlowShown(ess[1]), "castable: glows")
     local green = 0
-    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1]).tex), { 0, 1, 0 }, "the ring in the picked color")
+    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1])), { 0, 1, 0 }, "the ring in the picked color")
     green = 1
     T.eq(green, 1)
     cds[111] = { duration = 5, isOnGCD = false }
@@ -2257,6 +2398,14 @@ T.test("cdm effects: the warrior stance you're in is lit, and the light moves wi
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
+-- Your own swing, and the target dodging it the moment its result lands
+-- (DUI.Dodges tells your dodged attacks from a teammate's).
+local function myDodge()
+    stub.FireEvent("PLAYER_SWING", 2.6, Enum.PlayerSwingType.MainHand)
+    stub.Advance(0.45)
+    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1)
+end
+
 -- On Forever the game says Overpower isn't usable outside Battle Stance even
 -- right after a dodge, so a warrior in Defensive or Berserker never saw it light
 -- up to swap stances for it.
@@ -2282,7 +2431,12 @@ T.test("cdm effects: Overpower lights up after the target dodges, in any stance"
     stub.FireEvent("UNIT_COMBAT", "target", "WOUND", "", stub.Secret(40), 1)
     stub.RunTimers()
     T.falsy(Fx.GlowShown(ess[1]), "a hit isn't a dodge")
+    -- A teammate's attack dodged, nothing of yours near it: not your window.
+    stub.Advance(3)
     stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1)
+    stub.RunTimers()
+    T.falsy(Fx.GlowShown(ess[1]), "someone else's dodge: not lit")
+    myDodge()
     stub.RunTimers()
     T.truthy(Fx.GlowShown(ess[1]), "dodged in Berserker Stance: lit")
     T.falsy(Fx.GlowShown(ess[2]), "only Overpower")
@@ -2291,12 +2445,12 @@ T.test("cdm effects: Overpower lights up after the target dodges, in any stance"
     stub.Advance(1.1); stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers()
     T.falsy(Fx.GlowShown(ess[1]), "the window ran out")
     -- A new target: the dodge was the old one's.
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    myDodge(); stub.RunTimers()
     T.truthy(Fx.GlowShown(ess[1]))
     stub.FireEvent("PLAYER_TARGET_CHANGED"); stub.RunTimers()
     T.falsy(Fx.GlowShown(ess[1]), "another target: gone")
     -- Cast it: spent.
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    myDodge(); stub.RunTimers()
     stub.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 7384); stub.RunTimers()
     T.falsy(Fx.GlowShown(ess[1]), "used: gone")
     -- In Battle Stance the game knows whose dodge it was: its answer stands.
@@ -2330,7 +2484,7 @@ T.test("cdm window: a lit Overpower counts its 5 s down round the icon, renews, 
     stub.FireEvent("UPDATE_SHAPESHIFT_FORM"); stub.RunTimers()
     local function frame(dt) stub.Advance(dt); stub.RunOnUpdate(CW.driver, dt) end
     T.isnil(CW.Left(ess[1]), "nothing to count before a dodge")
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    myDodge(); stub.RunTimers()
     T.eq(CW.Left(ess[1]), 5, "the dodge: 5 s")
     local p = CW.Parts(ess[1])
     T.truthy(p and p.frame:IsShown(), "drawn on the icon")
@@ -2349,10 +2503,13 @@ T.test("cdm window: a lit Overpower counts its 5 s down round the icon, renews, 
     stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers()
     T.eq(CW.Left(ess[2]), 5, "Revenge starts its own 5 s")
     T.near(CW.Left(ess[1]), 3, 0.001, "Overpower keeps its own")
+    -- A teammate's attack dodged while it's lit: no time back.
+    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    T.near(CW.Left(ess[1]), 3, 0.001, "someone else's dodge doesn't renew it")
     -- Dodged again while lit: full time back. The target's dodge is Overpower's
     -- trigger, not Revenge's.
-    frame(1)
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    frame(0.55)
+    myDodge(); stub.RunTimers()
     T.eq(CW.Left(ess[1]), 5, "a new dodge: 5 s again")
     T.near(CW.Left(ess[2]), 4, 0.001, "Revenge isn't renewed by the target's dodge")
     stub.FireEvent("UNIT_COMBAT", "player", "WOUND", "BLOCK", stub.Secret(30), 1); stub.RunTimers()
@@ -2369,7 +2526,7 @@ T.test("cdm window: a lit Overpower counts its 5 s down round the icon, renews, 
     T.eq(CW.Left(ess[2]), 5, "a parry starts it again")
     -- Cast it: gone at once.
     says[6572] = false
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
+    myDodge(); stub.RunTimers()
     T.eq(CW.Left(ess[1]), 5)
     stub.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 7384); stub.RunTimers()
     stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers()
@@ -2792,7 +2949,7 @@ T.test("cdm effects: the ready glow uses its own color", function()
     pass(AB)
     T.truthy(AB.CdmEffects.GlowShown(ess[1]), "ready")
     local green = 0
-    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1]).tex), { 0, 1, 0 }, "the ring in the picked color")
+    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1])), { 0, 1, 0 }, "the ring in the picked color")
     green = 1
     T.eq(green, 1)
 end)
@@ -2819,15 +2976,15 @@ T.test("cdm effects: a cleared glow color paints the accent and follows it", fun
     cds[111] = { duration = 0 }
     D.SetSpellValue(set, 11, "readyGlowColor", { 0, 1, 0 })
     pass(AB)
-    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1]).tex), { 0, 1, 0 }, "picked")
+    T.deq(glowRGB(AB.CdmEffects.GlowFrame(ess[1])), { 0, 1, 0 }, "picked")
     D.SetSpellValue(set, 11, "readyGlowColor", nil)
     pass(AB)
     local function accent() local r, g, b = DUI.Style.Accent(); return { r, g, b } end
-    local got = glowRGB(AB.CdmEffects.GlowFrame(ess[1]).tex)
+    local got = glowRGB(AB.CdmEffects.GlowFrame(ess[1]))
     for i = 1, 3 do T.near(got[i], accent()[i], 0.001, "the accent again") end
     DUI:Set("General", "accent", "class")
     pass(AB)
-    got = glowRGB(AB.CdmEffects.GlowFrame(ess[1]).tex)
+    got = glowRGB(AB.CdmEffects.GlowFrame(ess[1]))
     for i = 1, 3 do T.near(got[i], accent()[i], 0.001, "follows a new accent") end
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)

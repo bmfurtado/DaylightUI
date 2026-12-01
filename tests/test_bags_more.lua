@@ -1649,6 +1649,112 @@ T.test("bags: loot opened at once gets its picture even when no load answer come
     end
 end)
 
+-- Ticket (reopened): a quest item looted with full bags sat as a blank square
+-- under Recent, its tooltip there on a hover, until Recent was cleared. Its
+-- bag's update came before the item did and the item had no picture yet, so the
+-- slot read the same as the empty one it fell into: the next layout put it under
+-- Recent but never filled it, and nothing waited for its picture.
+T.test("bags: loot that lands after its bag's update with no picture yet still gets it (full bags, Recent, its twin)", function()
+    for _, twin in ipairs({ false, true }) do
+        local ns = login({ view = "categories" })
+        DaylightUI:Set("Bags", "emptySlots", "grouped")
+        DaylightUI:Set("Bags", "recentInGroup", twin)
+        stub.RunTimers()
+        -- The bags full but for 0:3, their free tile.
+        for s = 7, 16 do world.items[0][s] = { iconFileID = 120, stackCount = 1, quality = 1, itemID = 20, hyperlink = "|Hitem:20|h" } end
+        for s = 1, 12 do world.items[1][s] = { iconFileID = 120, stackCount = 1, quality = 1, itemID = 20, hyperlink = "|Hitem:20|h" } end
+        bagChanged(0)
+        bagChanged(1)
+        local f = open(ns)
+        stub.RunTimers()
+        local btn = ns.Bags.buttons[0][3]
+        T.isnil(btn.dluiKey, "the last free slot")
+        local instant, known = C_Item.GetItemInfoInstant, false
+        C_Item.GetItemInfoInstant = function(item)
+            if (item == 4251 or item == "|Hitem:4251|h") and not known then return nil end
+            return instant(item)
+        end
+        _G.C_NewItems = { IsNewItem = function(bag, slot) return bag == 0 and slot == 3 end }
+        -- The quest item is in the slot, its bag's update long gone; another bag
+        -- changes and the open bag lays out again.
+        world.items[0][3] = { stackCount = 1, quality = 1, itemID = 4251, hyperlink = "|Hitem:4251|h" }
+        world.items[5][1].stackCount = 3
+        bagChanged(5)
+        stub.RunTimers()
+        local label = twin and " (also in its own group)" or ""
+        T.eq(groupOf(ns, btn), "recent", "laid out under Recent" .. label)
+        T.truthy(btn:IsShown())
+        -- Its picture arrives, and the game says nothing.
+        world.items[0][3].iconFileID = 133640
+        known = true
+        stub.RunTimers()
+        T.truthy(f:IsShown())
+        T.eq(btn.dluiShown, 133640, "drawn under Recent" .. label)
+        T.eq(btn.icon:GetAlpha(), 1, "and seen" .. label)
+        if twin then
+            local copy = btn.dluiTwin
+            T.truthy(copy and copy:IsShown(), "its copy in its own group")
+            T.eq(copy and copy.dluiShown, 133640, "drawn there too")
+        end
+        _G.C_NewItems = nil
+        C_Item.GetItemInfoInstant = instant
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The picture can come long after a slot's tries ran out (seen in game: blank
+-- until something else refilled it). The slot keeps waiting: the game's answer
+-- for the item, the pointer on it, and the bag opening again each draw it.
+T.test("bags: a slot whose picture comes after its tries ran out still gets it", function()
+    local ns = login({ view = "categories" })
+    local f = open(ns)
+    local instant, known = C_Item.GetItemInfoInstant, {}
+    C_Item.GetItemInfoInstant = function(item)
+        local id = type(item) == "number" and item or tonumber(tostring(item):match("item:(%d+)"))
+        if id and id >= 4261 and id <= 4264 and not known[id] then return nil end
+        return instant(item)
+    end
+    local btn = ns.Bags.buttons[0][3]
+    local function lands(id)
+        world.items[0][3] = { stackCount = 1, quality = 1, itemID = id, hyperlink = "|Hitem:" .. id .. "|h" }
+        bagChanged(0)
+        for _ = 1, ns.Items.ICON_TRIES + 5 do stub.RunTimersOnce() end
+        T.isnil(btn.dluiShown, id .. ": no picture, and its tries used up")
+        T.truthy(btn:IsShown())
+    end
+    local function arrives(id)
+        world.items[0][3].iconFileID = 130000 + id
+        known[id] = true
+    end
+    -- The game's answer to the slot's own request, late.
+    lands(4261)
+    arrives(4261)
+    stub.FireEvent("ITEM_DATA_LOAD_RESULT", 4261, true)
+    T.eq(btn.dluiShown, 134261, "drawn on the game's answer")
+    -- Something else asked for the item (its tooltip): that answer counts too.
+    lands(4262)
+    arrives(4262)
+    stub.FireEvent("GET_ITEM_INFO_RECEIVED", 4262, true)
+    T.eq(btn.dluiShown, 134262, "drawn when the item's info arrives")
+    -- No answer at all: the pointer on the blank slot looks again.
+    lands(4263)
+    arrives(4263)
+    btn:GetScript("OnEnter")(btn)
+    T.eq(btn.dluiShown, 134263, "drawn on a hover")
+    btn:GetScript("OnLeave")(btn)
+    -- Or the bag closed and opened again.
+    lands(4264)
+    CloseAllBags()
+    stub.RunTimers()
+    stub.FinishFade(f)
+    T.falsy(f:IsShown())
+    arrives(4264)
+    open(ns)
+    T.eq(btn.dluiShown, 134264, "drawn when the bag opens again")
+    C_Item.GetItemInfoInstant = instant
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 T.test("bags: made ready quietly after login; the first open fills nothing", function()
     local ns = login()
     local c = countFills(ns)
@@ -4172,5 +4278,176 @@ T.test("bags: hovering a tool whose hint has nothing to say shows no hint and no
     end
     DE.on = false
     b:GetScript("OnEnter")(b)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Quest items no quest still needs (QuestNeed.lua). A fake quest log with the
+-- game's own rules: SetAbandonQuest picks the selected quest, and
+-- GetAbandonQuestItems lists what abandoning that quest would destroy
+-- (QuestMapQuestOptions_AbandonQuest). quests: { id, items, objectives }.
+local function questLog(quests, done)
+    local log = { selected = 0, abandon = 0, quests = quests, done = done or {} }
+    local QL = _G.C_QuestLog or {}
+    _G.C_QuestLog = QL
+    local function find(id) for _, q in ipairs(log.quests) do if q.id == id then return q end end end
+    QL.GetNumQuestLogEntries = function() return #log.quests, #log.quests end
+    QL.GetInfo = function(i) local q = log.quests[i]; return q and { questID = q.id, isHeader = false } or nil end
+    QL.GetQuestObjectives = function(id)
+        local out, q = {}, find(id)
+        for i, text in ipairs(q and q.objectives or {}) do
+            out[i] = { text = text, type = "item", finished = false, numFulfilled = 0, numRequired = 1 }
+        end
+        return out
+    end
+    QL.GetSelectedQuest = function() return log.selected end
+    QL.SetSelectedQuest = function(id) log.selected = id end
+    QL.SetAbandonQuest = function() log.abandon = log.selected end
+    QL.GetAbandonQuest = function() return log.abandon end
+    QL.GetAbandonQuestItems = function() local q = find(log.abandon); return q and q.items or {} end
+    QL.IsQuestFlaggedCompleted = function(id) return log.done[id] == true end
+    return log
+end
+
+-- Four quest items in the backpack: a Murloc Fin (item 701), a Gnoll Paw (702),
+-- a Sealed Letter that starts quest 900 (703), a Strange Totem (704), beside the
+-- plain items of the bag world. Each slot's quest info is the game's.
+local function questItems(ns)
+    world.items[0][7] = { iconFileID = 107, stackCount = 3, quality = 1, hyperlink = "|Hitem:701|h", itemID = 701, isBound = true }
+    world.items[0][8] = { iconFileID = 108, stackCount = 2, quality = 1, hyperlink = "|Hitem:702|h", itemID = 702, isBound = true }
+    world.items[0][9] = { iconFileID = 109, stackCount = 1, quality = 1, hyperlink = "|Hitem:703|h", itemID = 703, isBound = true }
+    world.items[0][10] = { iconFileID = 110, stackCount = 1, quality = 1, hyperlink = "|Hitem:704|h", itemID = 704, isBound = true }
+    world.quest = { ["0:7"] = { isQuestItem = true, isActive = false }, ["0:8"] = { isQuestItem = true, isActive = false },
+                    ["0:9"] = { isQuestItem = false, questID = 900, isActive = false }, ["0:10"] = { isQuestItem = true, isActive = false } }
+    C_Container.GetContainerItemQuestInfo = function(bag, slot)
+        return world.quest[bag .. ":" .. slot] or { isQuestItem = false, isActive = false }
+    end
+    local names = { ["|Hitem:701|h"] = "Murloc Fin", ["|Hitem:702|h"] = "Gnoll Paw", ["|Hitem:703|h"] = "Sealed Letter",
+                    ["|Hitem:704|h"] = "Strange Totem" }
+    local plain = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function(link)
+        if names[link] then return names[link], link, 1, 10, 1, "Quest", "Quest", 20, "", 1, 0, 12, 0, 4 end
+        return plain(link)
+    end
+    ns.QuestNeed.Forget()
+end
+
+local function faded(btn) return btn.icon:GetAlpha() < 1 end
+
+T.test("bags: a quest item no quest in the log needs fades with a check; the ones still needed don't", function()
+    local ns = login()
+    questLog({ { id = 10, items = { 701 }, objectives = { "Murloc Fin: 1/8" } },
+               { id = 11, items = {}, objectives = { "Gnoll Paw: 2/6" } } }, { [900] = true })
+    questItems(ns)
+    local f = open(ns)
+    ns.FillAll()
+    local fin, paw, letter, totem = buttonOf(f, "|Hitem:701|h"), buttonOf(f, "|Hitem:702|h"), buttonOf(f, "|Hitem:703|h"), buttonOf(f, "|Hitem:704|h")
+    T.falsy(fin.dluiQuestDone, "the quest owns the fin")
+    T.falsy(faded(fin))
+    T.falsy(paw.dluiQuestDone, "an objective names the paw")
+    T.eq(letter.dluiQuestDone, 703, "the letter's quest is done")
+    T.truthy(faded(letter))
+    T.falsy(letter.IconQuestTexture:IsShown(), "no quest mark on it")
+    T.eq(totem.dluiQuestDone, 704, "no quest asks for the totem")
+    T.truthy(faded(totem))
+    -- Plain items are never judged.
+    T.falsy(buttonOf(f, "|Hitem:1|h").dluiQuestDone)
+    T.falsy(buttonOf(f, "|Hitem:2|h").dluiQuestDone)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("bags: taking the quest that wants a done-looking item brings it back at once", function()
+    local ns = login()
+    local log = questLog({}, {})
+    questItems(ns)
+    local f = open(ns)
+    ns.FillAll()
+    local totem = buttonOf(f, "|Hitem:704|h")
+    T.truthy(totem.dluiQuestDone, "no quests yet")
+    log.quests[1] = { id = 12, items = { 704 }, objectives = { "Bring the totem to Grek" } }
+    stub.FireEvent("QUEST_ACCEPTED", 12)
+    stub.RunTimers()
+    T.falsy(totem.dluiQuestDone, "the new quest owns it")
+    T.falsy(faded(totem))
+    -- Turned in: no quest needs it again.
+    table.remove(log.quests, 1)
+    stub.FireEvent("QUEST_REMOVED", 12)
+    stub.RunTimers()
+    T.truthy(totem.dluiQuestDone)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("bags: a quest log that arrives after the bag filled refills it", function()
+    local ns = login()
+    local log = questLog({}, {})
+    questItems(ns)
+    local f = open(ns)
+    ns.FillAll()
+    T.truthy(buttonOf(f, "|Hitem:701|h").dluiQuestDone, "read before the log came")
+    log.quests = { { id = 10, items = { 701 }, objectives = {} } }
+    stub.FireEvent("QUEST_LOG_UPDATE")
+    stub.RunTimers()
+    T.falsy(buttonOf(f, "|Hitem:701|h").dluiQuestDone, "the log came: the fin is needed")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("bags: reading what quests need leaves the game's Abandon box on the quest the player chose", function()
+    local ns = login()
+    local log = questLog({ { id = 10, items = { 701 } }, { id = 11, items = { 702 } }, { id = 12, items = {} } }, {})
+    questItems(ns)
+    -- The player asked to abandon quest 11 in the game's quest log; its box is up.
+    log.selected = 11
+    C_QuestLog.SetAbandonQuest()
+    log.selected = 12
+    open(ns)
+    ns.QuestNeed.Forget()
+    ns.FillAll()
+    T.eq(log.abandon, 11, "accepting the box still abandons quest 11")
+    T.eq(log.selected, 12, "the selected quest is put back")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("bags: a done quest item's tooltip says no quest needs it, and search 'done' finds only those", function()
+    local ns = login()
+    questLog({ { id = 10, items = { 701 }, objectives = {} } }, {})
+    questItems(ns)
+    local f = open(ns)
+    ns.FillAll()
+    local fin, totem = buttonOf(f, "|Hitem:701|h"), buttonOf(f, "|Hitem:704|h")
+    local function tip(owner, id)
+        local rows, add, own = {}, GameTooltip.AddLine, GameTooltip.GetOwner
+        GameTooltip.AddLine = function(_, text) rows[#rows + 1] = text end
+        GameTooltip.GetOwner = function() return owner end
+        ns.QuestNeed.OnTip(GameTooltip, { id = id })
+        GameTooltip.AddLine, GameTooltip.GetOwner = add, own
+        return rows
+    end
+    local r = tip(totem, 704)
+    T.eq(#r, 1)
+    T.truthy(r[1]:find("No quest you have needs this.", 1, true))
+    T.eq(#tip(fin, 701), 0, "the fin is needed")
+    T.eq(#tip(totem, 701), 0, "another item's tooltip on that slot says nothing")
+    local match = ns.Search.Parse("done")
+    T.truthy(ns.Search.Matches(0, 10, world.items[0][10], match), "the totem")
+    T.falsy(ns.Search.Matches(0, 7, world.items[0][7], match), "the fin")
+    T.falsy(ns.Search.Matches(0, 1, world.items[0][1], match), "a plain item")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("bags: with the done quest mark off, nothing fades, the tooltip is quiet and 'done' finds nothing", function()
+    local ns = login()
+    questLog({ { id = 10, items = { 701 }, objectives = {} } }, { [900] = true })
+    questItems(ns)
+    DaylightUI:Set("Bags", "questDone", false)
+    local f = open(ns)
+    ns.FillAll()
+    local letter, totem = buttonOf(f, "|Hitem:703|h"), buttonOf(f, "|Hitem:704|h")
+    T.falsy(totem.dluiQuestDone, "no mark on the totem")
+    T.falsy(faded(totem))
+    T.falsy(letter.dluiQuestDone, "nor on the done quest's letter")
+    T.truthy(letter.IconQuestTexture:IsShown(), "the game's own quest mark stays")
+    T.falsy(ns.Search.Matches(0, 10, world.items[0][10], ns.Search.Parse("done")))
+    DaylightUI:Set("Bags", "questDone", true)
+    ns.FillAll()
+    T.eq(totem.dluiQuestDone, 704, "switched back on, it marks again")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
