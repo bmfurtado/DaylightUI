@@ -125,7 +125,7 @@ local function place(f)
     if s then return Win.PlaceTop(f, s[1], s[2]) end
     f:ClearAllPoints()
     local g = Mail.Game()
-    if not (g and Win.Followers.PlaceOn(f, g)) then f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116) end
+    if not (g and Win.Followers.PlaceOn(f, g)) then f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116) end
 end
 
 function Mail.Open()

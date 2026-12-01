@@ -1,6 +1,8 @@
 -- Keeps windows from opening on top of each other. A newly opened window keeps
 -- its spot and the others slide aside, then slide back home when it closes.
 -- Similar to the game's panel layout, but it also works for dragged windows.
+-- A window pushed aside stops at the play area's edges (Room.Span), not the
+-- screen's.
 --
 -- Windows opt in with `f.room = true` (Win.New sets it). Feel.Open/Close call
 -- Room.Opened/Closed.
@@ -49,8 +51,8 @@ end
 local function at(r, x) local w = r.r - r.l; return { l = x, r = x + w, t = r.t, b = r.b, k = r.k } end
 
 -- Nearest x where r overlaps no placed window. Tries right, then left. If
--- neither fits on screen, clamps toward the side with more room.
-local function clear(r, placed, screen)
+-- neither fits between lo and hi, clamps toward the side with more room.
+local function clear(r, placed, lo, hi)
     if not first(r, placed) then return r.l end
     local function walk(dir)
         local s = r
@@ -62,14 +64,26 @@ local function clear(r, placed, screen)
         return s
     end
     local right, left = walk(1), walk(-1)
-    if not screen then return right.l end
-    local function fits(s) return s.l >= Room.EDGE and s.r <= screen - Room.EDGE and not first(s, placed) end
+    if not hi then return right.l end
+    local function fits(s) return s.l >= lo + Room.EDGE and s.r <= hi - Room.EDGE and not first(s, placed) end
     local dr, dl = math.abs(right.l - r.l), math.abs(left.l - r.l)
     if fits(right) and (not fits(left) or dr <= dl) then return right.l end
     if fits(left) then return left.l end
-    local lo, hi = Room.EDGE, screen - Room.EDGE - (r.r - r.l)
-    local x = (screen - r.r >= r.l) and right.l or left.l
-    return math.max(lo, math.min(hi, x))
+    local least, most = lo + Room.EDGE, hi - Room.EDGE - (r.r - r.l)
+    local x = (hi - r.r >= r.l - lo) and right.l or left.l
+    return math.max(least, math.min(most, x))
+end
+
+-- The edges windows slide between, in UIParent units: the play area's, and the
+-- game's panel dock where that is narrower (Dock.lua). The whole screen when
+-- neither is; nil when the client can't tell yet.
+function Room.Span()
+    if DUI.Dock then
+        local lo, hi = DUI.Dock.Span()
+        if num(lo) and num(hi) then return lo, hi end
+    end
+    local screen = UIParent.GetWidth and UIParent:GetWidth()
+    if num(screen) and screen > 0 then return 0, screen end
 end
 
 -- Re-lays every open window. The newest stays home and each older one slides
@@ -77,8 +91,7 @@ end
 -- put and get laid out again after the fight.
 function Room.Lay()
     local placed, fight = {}, false
-    local screen = UIParent.GetWidth and UIParent:GetWidth()
-    if not num(screen) or screen <= 0 then screen = nil end
+    local lo, hi = Room.Span()
     -- Place held windows first so new ones make room around them. The
     -- spellbook's cast layer sits above every window, so anything opened over
     -- it would steal its clicks.
@@ -94,7 +107,7 @@ function Room.Lay()
     end
     for _, e in ipairs(free) do
         local r = e.r
-        local x = #placed > 0 and clear(r, placed, screen) or r.l
+        local x = #placed > 0 and clear(r, placed, lo, hi) or r.l
         Feel.Slide(e.f, (x - r.l) / r.k)
         placed[#placed + 1] = at(r, x)
     end

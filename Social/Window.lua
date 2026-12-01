@@ -236,7 +236,7 @@ local function place(f)
     f:ClearAllPoints()
     local g = Social.Game()
     if g then f:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
-    else f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116) end
+    else f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116) end
 end
 
 -- The tab the game was asked for, if any (consumed with the game's own call).

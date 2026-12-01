@@ -2529,6 +2529,18 @@ end
 -- fails the test.
 stub.RESTRICTED_GLOBALS = { tonumber = tonumber, tostring = tostring, type = type, math = math,
                             string = string, format = string.format, select = select }
+-- strsplit(delimiter, text): the pieces, as the client's own returns them.
+stub.RESTRICTED_GLOBALS.strsplit = function(sep, text)
+    local out, from = {}, 1
+    while true do
+        local a, b = string.find(text, sep, from, true)
+        if not a then break end
+        out[#out + 1] = string.sub(text, from, a - 1)
+        from = b + 1
+    end
+    out[#out + 1] = string.sub(text, from)
+    return unpack(out)
+end
 -- RestrictedEnvironment.lua gives snippets GetShapeshiftForm directly: the form
 -- you're in by its place on the stance bar, 0 for none ([form:N] here).
 stub.RESTRICTED_GLOBALS.GetShapeshiftForm = function()
@@ -2921,6 +2933,20 @@ local BASE_TEMPLATES = {
         f.__scripts.OnMouseWheel = function(self, delta)
             local code = self.__attrs._onmousewheel
             if type(code) == "string" then stub.RunSnippet(self, code, { delta = delta }) end
+        end
+    end,
+    -- SecureHandlers.lua (SecureHandler_AttributeOnAttributeChanged): every
+    -- attribute change, but for names starting with "_", runs the frame's
+    -- "_onattributechanged" snippet (self, name, value). The client starts the
+    -- handler as its own code whoever set the attribute, so what the snippet
+    -- writes is the game's.
+    SecureHandlerAttributeTemplate = function(f)
+        f.__protected = true
+        f.__scripts.OnAttributeChanged = function(self, name, value)
+            local code = self.__attrs._onattributechanged
+            if type(code) == "string" and not tostring(name):match("^_") then
+                stub.RunSnippet(self, code, { name = name, value = value })
+            end
         end
     end,
     SecureHandlerStateTemplate = function(f)
@@ -4762,7 +4788,7 @@ function stub.WrapSecrets()
     end
 end
 
-stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "Tips.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
+stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "Tips.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Dock.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
                     "Options/Widgets.lua", "Options/SampleStrip.lua", "Options/Nav.lua", "Options/Results.lua", "Options/Panel.lua", "GameMenu.lua", "Installer.lua", "InstallerDraft.lua", "InstallerPages.lua", "InstallerCards.lua", "InstallerScreen.lua", "InstallerUI.lua", "InstallerChrome.lua", "InstallerSteps.lua", "InstallerPlugins.lua", "InstallerLooks.lua", "InstallerDuel.lua", "Welcome.lua", "Clashes.lua", "Profiles.lua", "Alts.lua", "Plugins.lua", "API.lua", "Donators.lua", "PatchNotes.lua", "PatchNotesUI.lua", "TestBox.lua", "Windows/Feel.lua", "Windows/Frame.lua", "Windows/Room.lua", "Windows/Follow.lua", "Windows/Swap.lua", "Windows/Parts.lua", "Windows/Keys.lua", "Windows/Cast.lua", "Tour.lua" }
 stub.BUFFS_FILES = { "Core.lua", "Categories.lua", "Data.lua", "Classify.lua", "Auras.lua", "Spells.lua", "Layout.lua",
                      "Scan.lua", "Preview.lua", "Widgets.lua", "Bar.lua", "Feel.lua", "DebuffBar.lua", "Private.lua", "PreviewBar.lua", "ReminderData.lua", "ReminderRow.lua", "Reminder.lua", "ReminderSelf.lua", "ReminderItems.lua", "ReminderPicker.lua", "EdgeEditor.lua", "Commands.lua",

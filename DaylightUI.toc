@@ -58,6 +58,7 @@ BarFxSoft.xml
 BarFxSoft.lua
 BarFxDaybreak.lua
 Movers.lua
+Dock.lua
 Fade.lua
 FadeUpgrade.lua
 EditMode.lua

@@ -298,7 +298,7 @@ local function place(f)
     local s = spot()
     if s then return Win.PlaceTop(f, s[1], s[2]) end
     f:ClearAllPoints()
-    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
+    f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116)
 end
 
 function Main.SaveSpot(x, y)

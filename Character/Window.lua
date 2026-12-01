@@ -98,7 +98,7 @@ function Window.Place(f)
     if type(CharacterFrame) == "table" then
         f:SetPoint("TOPLEFT", CharacterFrame, "TOPLEFT", 0, 0)
     else
-        f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
+        f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116)
     end
 end
 

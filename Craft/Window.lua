@@ -484,7 +484,7 @@ function Craft.Parked(_, g, parked)
     if h and type(s) == "number" and s > 0 then
         g:SetPoint("TOPLEFT", UIParent, "TOPLEFT", h[1] / s, h[2] / s)
     else
-        g:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
+        g:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116)
     end
 end
 
@@ -505,7 +505,7 @@ local function place(f)
         if h then
             f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", h[1] / f:GetScale(), h[2] / f:GetScale())
         else
-            f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116)
+            f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116)
         end
     end
 end

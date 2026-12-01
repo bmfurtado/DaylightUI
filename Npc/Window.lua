@@ -630,7 +630,7 @@ local function place(f, kind)
     if f.placedOn == g then return end
     f.placedOn = g
     f:ClearAllPoints()
-    if not (type(g) == "table" and Win.Followers.PlaceOn(f, g)) then f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 16, -116) end
+    if not (type(g) == "table" and Win.Followers.PlaceOn(f, g)) then f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", DUI.Movers.AreaX("TOPLEFT", 16), -116) end
 end
 
 -- Show a page. Opens the window if closed (header first, then page), otherwise the
