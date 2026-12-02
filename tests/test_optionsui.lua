@@ -228,7 +228,8 @@ T.test("a changed setting shows the reset arrow and no dot; resetting hides it",
 end)
 
 -- A row with its own set saves outside DUI:Set, so no SettingChanged redraws
--- the window: whatever resets the row has to redraw it.
+-- the window: whatever resets the row has to redraw it, and the rows that dim
+-- on it.
 T.test("a row with its own set is redrawn by the reset arrow, the pad's Y and Reset page", function()
     local DUI = stub.Load({ module = true })
     local P = DUI.OptionsPanel
@@ -239,9 +240,12 @@ T.test("a row with its own set is redrawn by the reset arrow, the pad's Y and Re
             { type = "dropdown", label = "Own", values = { a = "First", b = "Second" }, order = { "a", "b" },
               get = function() return value end, set = function(v) value = v end,
               default = function() return "a" end },
+            { type = "toggle", label = "Hangs on it", get = function() return true end, set = function() end,
+              disabled = function() return value == "b" end },
         } } } })
     P.Show("test.own")
-    local row = P.PageFrame().cards[1].rows[1]
+    local rows = P.PageFrame().cards[1].rows
+    local row, hangs = rows[1], rows[2]
     local y
     for _, e in ipairs(P.Frame().padKeys) do if e.key == "Y" then y = e end end
     local reset = P.ResetButton()
@@ -259,9 +263,11 @@ T.test("a row with its own set is redrawn by the reset arrow, the pad's Y and Re
         P.Refresh()
         T.eq(row.control.text:GetText(), "Second", way[1])
         T.truthy(row.reset:IsShown(), way[1] .. ": off its default")
+        T.truthy(hangs.disabled, way[1] .. ": the row that hangs on it is off")
         way[2]()
         T.eq(value, "a", way[1] .. ": reset")
         T.eq(row.control.text:GetText(), "First", way[1] .. ": the box shows it")
+        T.falsy(hangs.disabled, way[1] .. ": and the row that hangs on it wakes")
         stub.RunOnUpdate(DUI.Motion.Driver(), 1)   -- the arrow fades out
         T.falsy(row.reset:IsShown(), way[1] .. ": the arrow leaves")
     end
