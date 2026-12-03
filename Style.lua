@@ -413,6 +413,10 @@ local function designOf(scope, path)
 end
 
 function Style.LookOf(look)
+    -- A table of look values with no scope (a theme card drawing a theme that
+    -- isn't picked) is drawn as it is. Its accentPair, when set, stands in for
+    -- the player's accent.
+    if type(look) == "table" and look[1] == nil then return look end
     local scope, path = Style.LookPath(look)
     local g = generalLook()
     if not scope then return g end
@@ -517,8 +521,8 @@ function Style.InkText(fs, role, a)
         local r, g, b = Style.Accent()
         fs:SetTextColor(r, g, b, a or 1)
     else
-        local c = Style.INK[role] or Style.INK.TEXT
-        fs:SetTextColor(c[1], c[2], c[3], a or 1)
+        -- Through the palette, so a theme's colors reach text painted before it.
+        DUI.Palette.Paint(fs, "SetTextColor", Style.INK[role] or Style.INK.TEXT, a or 1)
     end
 end
 Style.REACTION = {
@@ -1044,6 +1048,24 @@ function Style.ClassTextColor(token)
     return Style.ClassColor(token)
 end
 
+-- A class's icon for any window: the set the player picked in the unit frame
+-- settings (DUI.ClassIcon), or Daylight UI's own art when that module is off.
+-- Returns file, left, right, top, bottom, or nil for an unknown class.
+Style.CLASS_ICON_TOKENS = {
+    WARRIOR = true, PALADIN = true, HUNTER = true, ROGUE = true, PRIEST = true,
+    SHAMAN = true, MAGE = true, WARLOCK = true, DRUID = true,
+}
+function Style.ClassIcon(token)
+    if type(token) ~= "string" or isSecret(token) then return nil end
+    if type(DUI.ClassIcon) == "function" then
+        local file, l, r, t, b = DUI.ClassIcon(token)
+        if file then return file, l, r, t, b end
+    end
+    if Style.CLASS_ICON_TOKENS[token] then
+        return DUI.MEDIA .. "class\\" .. string.lower(token) .. ".tga", 0, 1, 0, 1
+    end
+end
+
 function Style.ReactionColor(reaction)
     if isSecret(reaction) or reaction == nil then return Style.Neutral() end
     local c
@@ -1426,8 +1448,11 @@ local function kept(owner, slot, r, g, b)
     return c
 end
 
-local function toneOf(mode, custom)
-    if mode == "accent" then return Style.Accent() end
+local function toneOf(mode, custom, accent)
+    if mode == "accent" then
+        if accent then return accent[1], accent[2], accent[3] end
+        return Style.Accent()
+    end
     if mode == "class" then
         local _, token = UnitClass("player")
         if isSecret(token) or token == nil then return nil end
@@ -1446,7 +1471,14 @@ function Style.RestColorsOf(look, heavy)
     if type(look) ~= "table" then look = general() end
     if type(look) ~= "table" then return Style.BORDER, Style.BAND, BLACK, nil end
     local border, band, pair = Style.BORDER, Style.BAND, nil
-    local r, g, b = toneOf(look.borderColor, look.borderCustom)
+    local own, mid = look.accentPair, nil
+    if type(own) == "table" then
+        local lo, hi = own[1], own[2]
+        mid = { (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, (lo[3] + hi[3]) / 2 }
+    else
+        own = nil
+    end
+    local r, g, b = toneOf(look.borderColor, look.borderCustom, mid)
     if r then
         border = kept(look, "border", r, g, b)
         if heavy then
@@ -1454,12 +1486,16 @@ function Style.RestColorsOf(look, heavy)
             band = kept(look, "band", r * k, g * k, b * k)
         end
         if look.borderColor == "accent" and CreateColor ~= nil then
-            local lo, hi = Style.AccentPair()
-            if lo then pair = accentShellPair(lo, hi) end
+            if own then
+                if not sameColor(own[1], own[2]) then pair = own end
+            else
+                local lo, hi = Style.AccentPair()
+                if lo then pair = accentShellPair(lo, hi) end
+            end
         end
     end
     local shadow = BLACK
-    r, g, b = toneOf(look.shadowColor, look.shadowCustom)
+    r, g, b = toneOf(look.shadowColor, look.shadowCustom, mid)
     if r then shadow = kept(look, "shadow", r, g, b) end
     return border, band, shadow, pair
 end
@@ -1544,8 +1580,11 @@ end
 local function shellSweeps(s, g, restPair)
     local opts = s.opts
     local lo, hi
-    if g.gradientBorder and CreateColor ~= nil then lo, hi = Style.AccentPair() end
-    local pair = lo and accentShellPair(lo, hi)
+    local ownPair = type(g.accentPair) == "table" and g.accentPair or nil
+    if g.gradientBorder and CreateColor ~= nil then
+        if ownPair then lo, hi = ownPair[1], ownPair[2] else lo, hi = Style.AccentPair() end
+    end
+    local pair = lo and (ownPair or accentShellPair(lo, hi))
     local heavy = Style.IsHeavy(s)
     local own = CreateColor ~= nil and opts.borderPair or nil
     local sweepBorder = own or (not opts.borderColor and ((pair and not heavy and pair) or restPair))
@@ -2661,11 +2700,10 @@ local function blankMask(m)
 end
 
 local slantDepth = {} -- reused by every layout; only read inside it
-function Style.LayoutSlant(frame)
-    local sl = slantOf[frame]
-    if not sl then return end
-    sl.laid = false
-    local side, cut = sl.side, sl.cut or 0
+
+-- What a slant's layout reads from its frame right now.
+local function slantMeasure(frame, sl)
+    local cut = sl.cut or 0
     local T = DUI.Pixel.Px(frame, Style.BorderPx(frame))
     local one = DUI.Pixel.Px(frame, 1)
     local ref = sl.ref
@@ -2677,13 +2715,7 @@ function Style.LayoutSlant(frame)
         local ok, h = pcall(frame.GetHeight, frame)
         if ok and type(h) == "number" and not isSecret(h) and h > 0 then H = h end
     end
-    -- How far inside the edge each kind of clip's line sits, measured square to
-    -- the cut and turned into a horizontal shift: the outline itself, the heavy
-    -- band (a pixel in), its inner line (a pixel short of the contents) and the
-    -- contents (a border's width in).
     local slope = math.sqrt(H * H + cut * cut) / H
-    local depth = slantDepth
-    depth.outer, depth.band, depth.line, depth.inner = 0, one, T - one, T
     local sharp = ref ~= nil or 4 * cut > SHARP_PAST
     -- A piece at one end (Style.Near) skips the other end's mask when the frame is
     -- wide enough that the mask's whole span (4x the cut, from a border's depth
@@ -2694,6 +2726,45 @@ function Style.LayoutSlant(frame)
     local reach = ((s and s.radius) or 0) + T + one
     local roomy = okW and type(W) == "number" and not isSecret(W)
         and W > reach + 4 * cut + 2 * T * slope
+    return cut, T, one, ref, H, slope, sharp, roomy == true
+end
+
+-- Everything a layout of frame's slant reads, written into t. Returns how many
+-- values, or nil when the layout can't be judged by them (a mask shared with
+-- another frame, which that frame's layout may have moved).
+local function relayInputs(t, frame, sl, cut, T, one, ref, H, _, sharp, roomy)
+    t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8] = sl.side, cut, sl.under, T, one, H, sharp, roomy
+    t[9], t[10], t[11], t[12], t[13] = lookGen, #sl.clips, ref and ref.frame, dropOf(ref, "left"), dropOf(ref, "right")
+    local n, s = 13, shellOf[frame]
+    for _, clip in ipairs(sl.clips) do
+        local owner = clip.tex:GetParent()
+        if owner ~= frame and owner ~= s then
+            local up = owner and owner:GetParent()
+            if up ~= frame and up ~= s then return nil end
+        end
+        local until_ = clip.until_
+        if type(until_) == "function" then until_ = until_() end
+        t[n + 1], t[n + 2], t[n + 3], t[n + 4], t[n + 5] = clip.tex, clip.inset, until_, clip.only, clip.near
+        n = n + 5
+    end
+    return n
+end
+-- What each frame's last slant layout was made from (Style.RelaySlant).
+local relaySig = setmetatable({}, { __mode = "k" })
+local relayNow = {}
+
+function Style.LayoutSlant(frame)
+    local sl = slantOf[frame]
+    if not sl then return end
+    sl.laid = false
+    local side = sl.side
+    local cut, T, one, ref, H, slope, sharp, roomy = slantMeasure(frame, sl)
+    -- How far inside the edge each kind of clip's line sits, measured square to
+    -- the cut and turned into a horizontal shift: the outline itself, the heavy
+    -- band (a pixel in), its inner line (a pixel short of the contents) and the
+    -- contents (a border's width in).
+    local depth = slantDepth
+    depth.outer, depth.band, depth.line, depth.inner = 0, one, T - one, T
     for _, clip in ipairs(sl.clips) do
         local owner = clip.tex:GetParent()
         clip.masked = clip.masked or {}
@@ -2789,6 +2860,32 @@ function Style.LayoutSlant(frame)
     for _, clip in ipairs(sl.clips) do
         if Style.ResyncMasks then Style.ResyncMasks(clip.tex) end
     end
+    local rec = relaySig[frame] or {}
+    relaySig[frame] = rec
+    rec.n = relayInputs(rec, frame, sl, cut, T, one, ref, H, slope, sharp, roomy)
+end
+
+-- Lays a slant out again after its frame was resized (a name tab fitted to a
+-- new name, a loot row), unless nothing the layout reads has changed since the
+-- last one. The masks hang off the frame's own corners, so a new width alone
+-- carries them along. A target swap used to re-lay every mask of the name tab.
+function Style.RelaySlant(frame)
+    local sl = slantOf[frame]
+    if not sl then return end
+    local rec = relaySig[frame]
+    if rec and rec.n then
+        local n = relayInputs(relayNow, frame, sl, slantMeasure(frame, sl))
+        local same = n == rec.n
+        for i = 1, same and n or 0 do
+            if relayNow[i] ~= rec[i] then same = false; break end
+        end
+        if same then
+            -- Textures copying these masks (Style.ClipLike) may have moved since.
+            for _, clip in ipairs(sl.clips) do Style.ResyncMasks(clip.tex) end
+            return
+        end
+    end
+    Style.LayoutSlant(frame)
 end
 
 -- Angles a bar fill's moving edge to match its frame's slant, so a partly
@@ -3680,8 +3777,7 @@ end
 
 function Style.Separator(parent)
     local t = parent:CreateTexture(nil, "ARTWORK", nil, 7)
-    local b = Style.BORDER
-    t:SetColorTexture(b[1], b[2], b[3], 0.9)
+    DUI.Palette.Paint(t, "SetColorTexture", Style.BORDER, 0.9)
     return t
 end
 

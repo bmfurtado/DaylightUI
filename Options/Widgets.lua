@@ -126,15 +126,15 @@ function W.Font(parent, font, size, color, justify, layer)
     fs:SetFont(W.TrackFont(fs, font, size, parent), size, "")
     fs:SetShadowOffset(1, -1)
     fs:SetShadowColor(0, 0, 0, 0.7)
-    color = color or C.text
-    fs:SetTextColor(color[1], color[2], color[3], color[4] or 1)
+    -- Through the palette, so a theme's color reaches text made before it.
+    DUI.Palette.Paint(fs, "SetTextColor", color or C.text)
     fs:SetJustifyH(justify or "LEFT")
     fs:SetWordWrap(false)
     return fs
 end
 
 function W.Tint(tex, c, alpha)
-    tex:SetVertexColor(c[1], c[2], c[3], alpha or c[4] or 1)
+    DUI.Palette.Paint(tex, "SetVertexColor", c, alpha)
 end
 
 function W.TintAccent(tex, alpha)
@@ -151,14 +151,14 @@ function W.TintDaylight(tex, alpha)
         Style.Gradient(tex, "HORIZONTAL", a[1], a[2], a[3], alpha, b[1], b[2], b[3], alpha)
     else
         local m = Style.GRADIENT_MID
-        tex:SetVertexColor(m[1], m[2], m[3], alpha)
+        DUI.Palette.Paint(tex, "SetVertexColor", m, alpha)
     end
 end
 
 -- Text can't take a gradient, so it gets the middle color.
 function W.TextDaylight(fs)
     local m = Style.GRADIENT_MID
-    fs:SetTextColor(m[1], m[2], m[3], 1)
+    DUI.Palette.Paint(fs, "SetTextColor", m, 1)
 end
 
 -- Dark text on a light accent (rogue yellow, priest white), light otherwise.
@@ -175,7 +175,7 @@ function W.TextAccent(fs)
 end
 
 function W.TextColor(fs, c)
-    fs:SetTextColor(c[1], c[2], c[3], c[4] or 1)
+    DUI.Palette.Paint(fs, "SetTextColor", c)
 end
 
 -- Rounded rectangle or outline that keeps its corners at any size
@@ -323,7 +323,7 @@ function W.Trace(frame, inset, thick, layer, quiet)
         g:SetTexture(MEDIA .. "glow.png")
         g:SetBlendMode("ADD")
         g:SetSize(G.size, G.size)
-        g:SetVertexColor(G.color[1], G.color[2], G.color[3], 1)
+        DUI.Palette.Paint(g, "SetVertexColor", G.color, 1)
         g:Hide()
         tr.gleams[i] = g
     end
@@ -500,7 +500,7 @@ function W.ButtonLook(b, s, text, quiet)
                 local r, g, bl = s.text:GetTextColor()
                 local off = Style.INK.OFF
                 if math.abs(r - off[1]) + math.abs(g - off[2]) + math.abs(bl - off[3]) < 0.01 then
-                    s.text:SetTextColor(c[1], c[2], c[3], c[4])
+                    DUI.Palette.Paint(s.text, "SetTextColor", c)
                 end
             end
             s.text:SetAlpha(s.off and 0.7 or 1)
@@ -813,7 +813,7 @@ local function glowPiece(b, side, p0, p1, a0, a1, c0, c1)
     if tex.SetGradient and CreateColor then
         glowGradient(tex, horiz and "HORIZONTAL" or "VERTICAL", c0[1], c0[2], c0[3], a0, c1[1], c1[2], c1[3], a1)
     else
-        tex:SetVertexColor(c1[1], c1[2], c1[3], math.max(a0, a1))
+        DUI.Palette.Paint(tex, "SetVertexColor", c1, math.max(a0, a1))
     end
 end
 
@@ -1794,7 +1794,8 @@ end
 -- tooltip. icon is a Media file, tip is text or a function returning text,
 -- size is the hit box (W.ICON_BUTTON, icon drawn at 14). b.SetIcon(file)
 -- swaps the icon, e.g. the lock's open and closed states. b.SetOff(on) dims it
--- and ignores clicks; its tooltip still shows, to say why.
+-- and ignores clicks; its tooltip still shows, to say why. b.SetLit(on) keeps
+-- it in the accent while something it switches is on (the guild headset in voice).
 -- desc is an optional line under the name (text or a function); a tip function
 -- may also return it as a second value.
 W.ICON_BUTTON, W.ICON_BUTTON_ICON = 20, 14
@@ -1812,10 +1813,14 @@ function W.IconButton(parent, icon, tip, onClick, size, desc)
         b.over = p
         if b.off then
             local c = Style.INK.OFF
-            b.icon:SetVertexColor(c[1], c[2], c[3], 1)
+            DUI.Palette.Paint(b.icon, "SetVertexColor", c, 1)
             return
         end
-        local lo, r, g, bl = Style.INK.LABEL, Style.Accent()
+        local lo = Style.INK.LABEL
+        if b.lit then p = 1 end
+        -- At rest, through the palette, so a theme's label color reaches it.
+        if p <= 0 then DUI.Palette.Paint(b.icon, "SetVertexColor", lo, 1) return end
+        local r, g, bl = Style.Accent()
         b.icon:SetVertexColor(lo[1] + (r - lo[1]) * p, lo[2] + (g - lo[2]) * p, lo[3] + (bl - lo[3]) * p, 1)
     end
     function b.Paint(over)
@@ -1860,6 +1865,19 @@ function W.IconButton(parent, icon, tip, onClick, size, desc)
         if b.off == on then return end
         b.off = on
         paint(b.over)
+    end
+    function b.SetLit(on)
+        on = on == true
+        if b.lit == on then return end
+        local M = DUI.Motion
+        b.lit = nil
+        local from = b.over
+        if on then
+            if M then M.Tween(b.icon, from, 1, M.FAST, function(p) paint(p) end, function() b.lit = true; paint(1) end)
+            else b.lit = true; paint(1) end
+        else
+            if M then M.Tween(b.icon, 1, b:IsMouseOver() and 1 or 0, M.FAST, paint) else paint(0) end
+        end
     end
     paint(0)
     return b
@@ -2061,6 +2079,14 @@ function W.Input(parent, opts)
     end)
     e:SetScript("OnEditFocusLost", e.Ease)
     e:SetScript("OnHide", e.Rest)
+    -- Off for now (the guild's search under chat lockdown): no typing, the text
+    -- and hint dimmed, the words kept for when it's back on.
+    function e.SetOff(off)
+        e.off = off and true or nil
+        if e.off then e:ClearFocus() end
+        e:EnableMouse(not e.off)
+        e:SetAlpha(e.off and 0.5 or 1)
+    end
     function e.Lock(text)
         e.locked = text
         if text then
@@ -2449,9 +2475,10 @@ end
 -- Column headers over a list (Parts.Table): small tan labels, white on hover,
 -- the sorted column in the accent with a chevron (up ascending, down
 -- descending), with a faint rule underneath. Color changes ease FAST.
--- cols: { { id, text, width (px) or fill = true, justify = "LEFT"|"RIGHT",
--- sort = true } }. Clicking a sortable column calls onSort(id, descending):
--- a new column starts ascending, the same one flips. head:SetSort(id,
+-- cols: { { id, text, width (px) or fill = true (or a weight, 1.5), justify = "LEFT"|"RIGHT",
+-- sort = true, highFirst = true } }. Clicking a sortable column calls
+-- onSort(id, descending): a new column starts ascending (descending with
+-- highFirst: levels, where the best comes first), the same one flips. head:SetSort(id,
 -- descending) paints without calling back. head:Layout(width) places the
 -- labels and returns { [id] = { x, w } }. Fill columns split the leftover
 -- width and the last one takes the rounding. head.cells[id] is the button
@@ -2521,7 +2548,8 @@ function W.ColumnHead(parent, cols, onSort)
         cell:SetScript("OnLeave", function(self) if col.sort then ease(self, "over", 0) end end)
         cell:SetScript("OnClick", function()
             if not col.sort then return end
-            local desc = head.sortId == col.id and not head.descending
+            local desc
+            if head.sortId == col.id then desc = not head.descending else desc = col.highFirst == true end
             head:SetSort(col.id, desc)
             if DUI.Sound then DUI.Sound.Play("click") end
             if onSort then onSort(col.id, desc) end
@@ -2571,9 +2599,12 @@ function W.ColumnHead(parent, cols, onSort)
 
     function head:Layout(width)
         width = type(width) == "number" and width or (self:GetWidth() or 0)
+        -- fill = true takes one share of the leftover width; a number takes that
+        -- many (1.5 = half again as wide as a plain fill column).
         local fixed, fills, lastFill, widths = 0, 0, nil, {}
+        local function weight(col) return type(col.fill) == "number" and col.fill or 1 end
         for i, col in ipairs(self.cols) do
-            if col.fill then fills = fills + 1; lastFill = i
+            if col.fill then fills = fills + weight(col); lastFill = i
             else
                 widths[i] = self:Need(col.id)
                 fixed = fixed + widths[i]
@@ -2581,11 +2612,14 @@ function W.ColumnHead(parent, cols, onSort)
         end
         local gaps = W.COLUMN_GAP * math.max(0, #self.cols - 1)
         local room = math.max(0, width - fixed - gaps)
-        local share = fills > 0 and math.floor(room / fills) or 0
+        local given = 0
         local at, x = {}, 0
         for i, col in ipairs(self.cols) do
             local w = widths[i] or 0
-            if col.fill then w = (i == lastFill) and (room - share * (fills - 1)) or share end
+            if col.fill then
+                if i == lastFill then w = room - given
+                else w = fills > 0 and math.floor(room * weight(col) / fills) or 0; given = given + w end
+            end
             at[col.id] = { x = x, w = w }
             local cell = self.cells[col.id]
             cell:ClearAllPoints()
@@ -2673,7 +2707,7 @@ function W.PaintBarTexture(bar)
         if bg then
             bar.trackGrain:SetTexture(bg)
             local c = W.BAR_TRACK
-            bar.trackGrain:SetVertexColor(c[1], c[2], c[3], W.BAR_TRACK_TEXTURED)
+            DUI.Palette.Paint(bar.trackGrain, "SetVertexColor", c, W.BAR_TRACK_TEXTURED)
         end
         bar.trackGrain:SetShown(bg ~= nil)
     end
@@ -2727,6 +2761,112 @@ function W.BarAccent(bar, alpha)
     W.BarFrom(bar, r, g, b, alpha)
 end
 
+-- One thin bar cut into parts by count (the guild's class makeup): each part in
+-- its own gradient pair, 1 px apart, the whole bar's ends rounded. Widths ease
+-- FAST when the counts change. Hovering a part lights it (the others dim) and
+-- calls opts.tip(owner, part) to fill the tooltip.
+--   local s = W.SegmentBar(parent, h, { tip = function(owner, part) ... end })
+--   s.Set({ { key = "WARRIOR", n = 4, lo = { r, g, b }, hi = { r, g, b } }, ... })   -- drawn in this order
+W.SEGMENT_GAP = 1
+W.SEGMENT_DIM = 0.45
+
+function W.SegmentBar(parent, h, opts)
+    opts = opts or {}
+    local s = CreateFrame("Frame", nil, parent)
+    s:SetHeight(h or W.BAR_H)
+    s.parts, s.list = {}, {}
+    s.lit = nil
+
+    local function lay()
+        local w = s:GetWidth()
+        if type(w) ~= "number" or w <= 0 then return end
+        local shown = 0
+        for _, p in ipairs(s.parts) do if p.share > 0.0001 then shown = shown + 1 end end
+        local room = w - W.SEGMENT_GAP * math.max(0, shown - 1)
+        local x = 0
+        for _, p in ipairs(s.parts) do
+            local pw = room * p.share
+            p:ClearAllPoints()
+            if pw < 0.5 then
+                p:Hide()
+            else
+                p:SetPoint("TOPLEFT", s, "TOPLEFT", x, 0)
+                p:SetSize(pw, s:GetHeight())
+                p:Show()
+                x = x + pw + W.SEGMENT_GAP
+            end
+        end
+    end
+
+    local function light(p)
+        s.lit = p
+        for _, q in ipairs(s.parts) do
+            q.tex:SetAlpha((p == nil or q == p) and 1 or W.SEGMENT_DIM)
+        end
+    end
+
+    local function part(i)
+        local p = s.parts[i]
+        if p then return p end
+        p = CreateFrame("Frame", nil, s)
+        p:EnableMouse(true)
+        p.tex = p:CreateTexture(nil, "ARTWORK")
+        p.tex:SetTexture("Interface\\Buttons\\WHITE8X8")
+        p.tex:SetAllPoints(p)
+        -- Both caps sit at the whole bar's ends; a part away from an end is
+        -- under the caps' clamped white edge, so it stays square.
+        for _, side in ipairs({ "l", "r" }) do
+            local m = s:CreateMaskTexture()
+            m:SetTexture(MEDIA .. "mask-cap-" .. side .. ".png", "CLAMP", "CLAMP")
+            m:SetPoint(side == "l" and "LEFT" or "RIGHT", s, side == "l" and "LEFT" or "RIGHT", 0, 0)
+            local ch = s:GetHeight()
+            m:SetSize(ch, ch)
+            p.tex:AddMaskTexture(m)
+        end
+        p.share, p.from, p.to = 0, 0, 0
+        p:SetScript("OnEnter", function(self)
+            light(self)
+            if opts.tip and self.data and GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                opts.tip(self, self.data)
+            end
+        end)
+        p:SetScript("OnLeave", function(self)
+            light(nil)
+            if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end)
+        s.parts[i] = p
+        return p
+    end
+
+    -- list: the parts in drawing order; n = its count, lo/hi = its pair.
+    function s.Set(list)
+        s.list = list or {}
+        local total = 0
+        for _, d in ipairs(s.list) do total = total + (d.n or 0) end
+        local n = math.max(#s.list, #s.parts)
+        for i = 1, n do
+            local p = part(i)
+            local d = s.list[i]
+            p.data = d
+            p.from = p.share
+            p.to = (d and total > 0) and (d.n or 0) / total or 0
+            if d then DUI.Gradients.PaintPair(p.tex, d.lo, d.hi) end
+        end
+        light(nil)
+        local M = DUI.Motion
+        local function step(t)
+            for _, p in ipairs(s.parts) do p.share = p.from + (p.to - p.from) * t end
+            lay()
+        end
+        if M then M.Tween(s, 0, 1, M.FAST, step) else step(1) end
+    end
+
+    function s.Parts() return s.list end
+    s:SetScript("OnSizeChanged", lay)
+    return s
+end
+
 -- A row of day columns (the mailbox ledger). Each day is a rounded column
 -- from a faint middle line, up in gold for a good day, down in soft red for
 -- a bad one, an empty day a faint stub. Heights glide as the numbers change.
@@ -2768,7 +2908,7 @@ function W.DayBars(parent, h, opts)
     end
     local function paint(c, v)
         local pair = v >= 0 and W.DAY_UP or W.DAY_DOWN
-        if v == 0 then c.fill:SetVertexColor(W.DAY_EMPTY[1], W.DAY_EMPTY[2], W.DAY_EMPTY[3], W.DAY_EMPTY[4]); return end
+        if v == 0 then DUI.Palette.Paint(c.fill, "SetVertexColor", W.DAY_EMPTY); return end
         local lo, hi = DUI.Gradients.PairFrom(pair)
         local a, b = DUI.Gradients.PaintRGBOf(lo, hi)
         c.fill:SetVertexColor(1, 1, 1, 1)
@@ -2777,7 +2917,7 @@ function W.DayBars(parent, h, opts)
             if v > 0 then Style.Gradient(c.fill, "VERTICAL", a[1], a[2], a[3], 1, b[1], b[2], b[3], 1)
             else Style.Gradient(c.fill, "VERTICAL", b[1], b[2], b[3], 1, a[1], a[2], a[3], 1) end
         else
-            c.fill:SetVertexColor(b[1], b[2], b[3], 1)
+            DUI.Palette.Paint(c.fill, "SetVertexColor", b, 1)
         end
     end
     -- One column sized to its share of the room (px, signed from the middle line).
@@ -3049,7 +3189,7 @@ function W.MoveButtons(parent)
     box.bg:SetAllPoints(box)
     W.Tint(box.bg, C.control)
     box.split = box:CreateTexture(nil, "BORDER")
-    box.split:SetColorTexture(C.line[1], C.line[2], C.line[3], 0.12)
+    DUI.Palette.Paint(box.split, "SetColorTexture", C.line, 0.12)
     box.split:SetSize(1, W.LIST_TOOL - 8)
     box.split:SetPoint("CENTER", box, "CENTER", 0, 0)
     box.up = toolButton(box, "ui-chevron.png", 13, math.pi, W.TintDaylight)
@@ -3126,7 +3266,7 @@ function W.Confirm(b, label, func, asking, quick)
         else
             local words = ask.label
             DUI.Motion.Swap(b.text, type(words) == "function" and words() or words)
-            W.TextColor(b.text, b.active and C.value or BTN.text)
+            W.TextColor(b.text, b.active and C.value or b.toneInk or BTN.text)   -- a toned button (Parts.Tone) keeps its color
         end
         if b.fit then b.FitWidth(b.fit) end
     end
@@ -3280,11 +3420,12 @@ function W.Switch(parent)
 end
 
 -- After a write to item: redraws its row, and the page when the options
--- window is open and the item has a set of its own. Such a set writes past
--- DUI:Set, so no SettingChanged redraws the page, and rows that hide or dim
--- on the setting would be left as they were. The row is redrawn either way:
--- the window doesn't redraw rows outside it (the setup guide's). With no
--- item (a whole page was reset) only the page is redrawn.
+-- window is open and the item has a set of its own. Such a set can write
+-- past DUI:Set, so no SettingChanged redraws the page, and rows that hide or
+-- dim on the setting would be left as they were. The row is redrawn either
+-- way: the window doesn't redraw rows outside it (the setup guide's). A
+-- switch that stands alone, with no row to redraw, redraws itself. With no
+-- row and no item (a whole page was reset) only the page is redrawn.
 function W.Redraw(row, page, item)
     if row then
         if row.Refresh then row.Refresh()
@@ -3301,8 +3442,6 @@ function W.toggle(row, page, item)
     b:SetScript("OnClick", function()
         if row.disabled then return end
         if Options.Set(page, item, Options.Get(page, item) ~= true) and item.set then
-            -- Move this switch now, and let rows that hang on it follow.
-            b.Refresh()
             W.Redraw(row, page, item)
         end
     end)
@@ -3743,6 +3882,11 @@ local function fillRow(r, n)
     local hint = opts.hints and opts.hints[k]
     r.key, r.title = k, title or hint
     DUI.Pad.WhisperOver(r, opts.whisper and opts.whisper[k] or nil, W.CloseMenu)
+    -- opts.over: the opener lays its own piece over a row (a secure button); a row
+    -- reused by another menu is first told it no longer holds that choice.
+    if r.over then r.over(r, nil) end
+    r.over = opts.over
+    if r.over then r.over(r, k) end
     local picked
     if opts.checked then picked = not title and opts.checked(k) == true else picked = k == open.current end
     r.check:SetShown(picked and true or false)
@@ -3841,6 +3985,9 @@ end
 --     the menu stays. rows: visible rows before it scrolls.
 --   hints = { [key] = true }: info lines, not choices.
 --   onRightClick = function(key): a row's right-click.
+--   over = function(row, key): called as each row is filled, so the opener can lay
+--     its own piece over it (a secure hand-over button); key nil when the row is
+--     filled for another choice or another menu.
 --   confirm = { [key] = true }: ask "Click again" first, for deletes.
 --   more = { [key] = true }: the row opens a submenu.
 --   secure = function(key) -> attributes or nil: on a controller, A on that
@@ -4563,7 +4710,7 @@ function W.Row(card, page, group, item)
     row.hl:SetColorTexture(1, 1, 1, 0.03)
     row.hl:Hide()
     row.line = row:CreateTexture(nil, "BORDER")
-    row.line:SetColorTexture(C.line[1], C.line[2], C.line[3], C.line[4])
+    DUI.Palette.Paint(row.line, "SetColorTexture", C.line)
     row.line:SetHeight(1)
     row.line:SetPoint("TOPLEFT", row, "TOPLEFT", W.PAD, 0)
     row.line:SetPoint("TOPRIGHT", row, "TOPRIGHT", -W.PAD, 0)
@@ -4678,7 +4825,7 @@ function W.Card(parent, page, group)
     card.lit:SetHeight(1)
     card.lit:SetPoint("TOPLEFT", card, "TOPLEFT", 8, 0)
     card.lit:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, 0)
-    card.lit:SetColorTexture(C.cardLit[1], C.cardLit[2], C.cardLit[3], 1)
+    DUI.Palette.Paint(card.lit, "SetColorTexture", C.cardLit, 1)
     card.title = W.Font(card, W.TITLE, SIZE.head, C.dim) -- card heading: INK.LABEL
     card.title:SetPoint("TOPLEFT", card, "TOPLEFT", W.PAD, -12)
     card.title:SetPoint("TOPRIGHT", card, "TOPRIGHT", -W.PAD, -12)
@@ -5059,7 +5206,7 @@ function W.Tag(parent, font)
     function t.Set(text, color, edge)
         t.text:SetText(Style.Upper(text or ""))
         local c = color or Style.INK.LABEL
-        t.text:SetTextColor(c[1], c[2], c[3])
+        DUI.Palette.Paint(t.text, "SetTextColor", c, 1)
         local s = Style.GetShell(t)
         if s then Style.SetShellColors(s, edge or Style.BAND_LIT) end
         t.FitWidth()
@@ -5208,7 +5355,7 @@ function W.Tile(parent, font)
         t.captionRuler:SetText(Style.Upper(caption or ""))
         t.value:SetText(value or "")
         local c = color or Style.INK.VALUE
-        t.value:SetTextColor(c[1], c[2], c[3])
+        DUI.Palette.Paint(t.value, "SetTextColor", c, 1)
         t.caption:SetText(Style.Upper(caption or ""))
         Style.InkText(t.caption, "LABEL")
     end
@@ -5217,7 +5364,7 @@ end
 
 -- Chips: a page's cards by name, "All" first, the visible one lit
 
-W.CHIP_HEIGHT, W.CHIP_GAP, W.CHIP_PAD = 24, 6, 11
+W.CHIP_HEIGHT, W.CHIP_GAP, W.CHIP_PAD, W.CHIP_DOT = 24, 6, 11, 7
 
 -- The standard chip (page cards here, spellbook sections): a small rounded
 -- pill whose outline eases to the accent on hover and fills with it when
@@ -5288,6 +5435,26 @@ function W.Chip(parent, text)
         local tw = b.text:GetStringWidth()
         if type(tw) ~= "number" or tw <= 0 then tw = 7 * #(b.text:GetText() or "") end
         b:SetWidth(math.floor(tw + 2 * W.CHIP_PAD + 0.5))
+    end
+    -- Something new behind this chip (a chat channel with unread lines): the
+    -- accent dot of a list line's icon, at the chip's top right.
+    function b.SetDot(on)
+        if not b.dot and not on then return end
+        if not b.dot then
+            b.dot = b:CreateTexture(nil, "OVERLAY")
+            b.dot:SetTexture(DUI.MEDIA .. "shape-circle.png")
+            b.dot:SetSize(W.CHIP_DOT, W.CHIP_DOT)
+            b.dot:SetPoint("CENTER", b, "TOPRIGHT", -4, -4)
+        end
+        Style.PaintAccent(b.dot, 1)
+        if DUI.Motion and b:IsVisible() and (b.dot:IsShown() ~= (on == true)) then
+            if on then b.dot:SetAlpha(0); b.dot:Show() end
+            DUI.Motion.Tween(b.dot, on and 0 or 1, on and 1 or 0, DUI.Motion.FAST, function(a) b.dot:SetAlpha(a) end,
+                function() if not on then b.dot:Hide() end end)
+        else
+            b.dot:SetAlpha(1)
+            b.dot:SetShown(on == true)
+        end
     end
     b:SetScript("OnEnter", function() ease(1) end)
     b:SetScript("OnLeave", function() ease(0) end)
@@ -5558,6 +5725,13 @@ local function askBuild()
         local s = f.spec
         return s ~= nil and s.input ~= nil and s.input.links == true
     end)
+    -- input.complete(text, cursor): suggestions under the box (W.Complete), such
+    -- as names for an invite. Made after the Enter and Escape scripts above.
+    f.complete = W.Complete(f.input, function(text, cursor)
+        local s = f.spec
+        local fn = s and s.input and s.input.complete
+        if type(fn) == "function" then return fn(text, cursor) end
+    end)
     f.coins = W.Coins(f.host, { onEnter = function() askAnswer(true) end, onEscape = function() askAnswer(false) end })
     f.coins:Hide()
     f.foot = Win.Parts.Footer(f.host)
@@ -5600,6 +5774,7 @@ askShow = function(spec)
         DUI.SafeCall(spec.preview.show, f.preview)
     end
     local input = spec.input
+    f.complete:Close()
     f.input:SetShown(input ~= nil)
     f.input:ClearAllPoints()
     f.input:SetPoint("TOPLEFT", spec.preview and f.preview or f.text, "BOTTOMLEFT", 0, -W.ASK_GAP)
@@ -5699,10 +5874,11 @@ end)
 -- A one-line text prompt (a name, a rename, a search) in the question box.
 -- onAccept gets the trimmed text, never empty unless opts.empty, inside the
 -- click (friend invites and broadcasts refuse to run from a timer).
--- opts: empty, onKey(box, key), links (see W.Ask's input).
+-- opts: empty, onKey(box, key), links, complete (see W.Ask's input).
 function W.Prompt(text, initial, onAccept, opts)
     W.Ask({ key = "prompt", text = text, yes = ACCEPT or L["Accept"], no = CANCEL or L["Cancel"],
-        input = { initial = initial, empty = opts and opts.empty, onKey = opts and opts.onKey, links = opts and opts.links },
+        input = { initial = initial, empty = opts and opts.empty, onKey = opts and opts.onKey, links = opts and opts.links,
+            complete = opts and opts.complete },
         onYes = onAccept })
 end
 
@@ -6035,7 +6211,7 @@ function W.IconRing(spec)
     ring.center:ClearAllPoints()
     ring.center:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (x or 0) / s, (y or 0) / s)
     local dot = Style.INK.LABEL
-    ring.dot:SetVertexColor(dot[1], dot[2], dot[3], 1)
+    DUI.Palette.Paint(ring.dot, "SetVertexColor", dot, 1)
     local items = spec.items or {}
     ring.cells = {}
     for i, it in ipairs(items) do
@@ -6062,4 +6238,19 @@ function W.IconRing(spec)
     for i = #items + 1, #ring.pool do ring.pool[i]:Hide() end
     ring:Show()
     return ring
+end
+
+-- These colors by name, so a theme can replace them (Palette.lua).
+do
+    local P = DUI.Palette
+    P.Roles("options", W.COLORS)
+    for _, k in ipairs({ "band", "bandMain", "bandOff", "fillTop", "fillBottom", "lit" }) do
+        P.Role("button." .. k, W.BUTTON[k])
+    end
+    P.Role("button.gleam", W.BUTTON.gleam.color)
+    P.Role("widget.onLight", W.ON_LIGHT)
+    P.Role("widget.barTrack", W.BAR_TRACK)
+    P.Role("widget.dayEmpty", W.DAY_EMPTY)
+    P.Role("widget.tagFill", W.TAG_FILL)
+    for _, k in ipairs({ "track", "thumb", "thumbHover" }) do P.Role("scroll." .. k, W.SCROLL[k]) end
 end

@@ -105,7 +105,7 @@ local function newBlock(kind, parent)
         local W = DUI.Win.Parts
         f.hi = f:CreateTexture(nil, "BACKGROUND")
         f.hi:SetTexture(W.WHITE)
-        f.hi:SetVertexColor(W.HI[1], W.HI[2], W.HI[3], W.HI[4])
+        DUI.Palette.Paint(f.hi, "SetVertexColor", W.HI)
         Rows.PlaceWash(f)
         f.hi:Hide()
         for _, name in ipairs({ "ring", "ready", "failed" }) do
@@ -145,7 +145,11 @@ function Rows.Get(kind, parent)
 end
 
 local function parts(l)
-    if l.kind == "title" then return { l.label, l.tag, l.party, l.voice } end
+    if l.kind == "title" then
+        local list = { l.label, l.tag, l.party, l.voice }
+        for _, slot in pairs(l.slots or {}) do list[#list + 1] = slot end
+        return list
+    end
     return { l.label, l.count, l.tick, l.bar }
 end
 
@@ -267,6 +271,38 @@ local function paintVoice(f, l, ln, b, look, animate)
     end
 end
 
+-- Other addons' slots (DaylightUI.API's AddQuestSlot): a plain frame each, at the
+-- right end of the title line before the Play button and party mark, as tall as
+-- the title's first line. Made once per line and key, handed to the addon's draw
+-- after every layout; a slot this quest doesn't show is hidden.
+local function paintSlots(f, l, ln, b, look)
+    local R = DUI.APIReport
+    local want = {}
+    local right = (ln.party and Layout.PARTY_W or 0) + (ln.voice and Layout.VOICE_W or 0)
+    local h = math.floor(look.s.title + Layout.LEADING + 0.5)
+    for _, s in ipairs(ln.slots or {}) do
+        l.slots = l.slots or {}
+        local slot = l.slots[s.key]
+        if not slot then
+            slot = CreateFrame("Frame", nil, f)
+            l.slots[s.key] = slot
+        end
+        want[s.key] = true
+        right = right + Layout.SLOT_GAP
+        slot:ClearAllPoints()
+        slot:SetPoint("TOPRIGHT", f, "TOPRIGHT", -right, -ln.y)
+        slot:SetSize(s.w, h)
+        slot:SetAlpha(f.dim or 1)
+        slot:Show()
+        right = right + s.w
+        local ok = b.quest ~= nil and type(R) == "table" and R.QuestSlotDraw and R.QuestSlotDraw(s.key, slot, b.quest)
+        if not ok then slot:Hide() end
+    end
+    for key, slot in pairs(l.slots or {}) do
+        if not want[key] then slot:Hide() end
+    end
+end
+
 local function paintTimer(l, secs, look)
     l.label:SetText(Rows.TimerText(secs))
     l.label:SetTextColor(Look.Color(look, (secs or 0) < 60 and "timerUrgent" or "timer"))
@@ -312,11 +348,12 @@ local function paintLine(f, l, ln, b, look, fx)
     if ln.kind == "title" then
         Style.SetTextSize(l.label, s.title)
         l.label:SetText(ln.text)
-        local room = Layout.TitleRoom(W, ln.tag, ln.party, ln.voice)
+        local room = Layout.TitleRoom(W, ln.tag, ln.party, ln.voice, ln.slots)
         place(l.label, f, Layout.TITLE_X, ln.y, room)
         paintTag(f, l, ln, look, room)
         paintParty(f, l, ln, look, fx and l.last ~= nil)
         paintVoice(f, l, ln, b, look, fx and l.last ~= nil)
+        paintSlots(f, l, ln, b, look)
         local r, g, bl
         if b.quest then r, g, bl = Look.TitleColor(look, b.quest) else r, g, bl = Look.Color(look, "header") end
         if fx and l.last and Rows.Effects.TitleColor then
@@ -405,7 +442,7 @@ local function paintFilter(f, b, look)
         f.filterWords = words
         f.sep = Style.Text(f, 10, "CENTER", ns.MEDIA.font)
         f.sep:SetText("/")
-        f.sep:SetTextColor(Style.INK.OFF[1], Style.INK.OFF[2], Style.INK.OFF[3])
+        DUI.Palette.Paint(f.sep, "SetTextColor", Style.INK.OFF, 1)
     end
     local size, wordH = look.s.zone, look.s.zone + 4
     Style.SetTextSize(f.sep, size)
@@ -651,7 +688,7 @@ function Rows.LightChevron(f, on, now)
     local fr, fg, fb = c[1], c[2], c[3]
     DUI.Motion.Tween(c, 0, 1, DUI.Motion.FAST, function(k)
         c[1], c[2], c[3] = fr + (r - fr) * k, fg + (g - fg) * k, fb + (b - fb) * k
-        f.chevron:SetVertexColor(c[1], c[2], c[3])
+        DUI.Palette.Paint(f.chevron, "SetVertexColor", c, 1)
     end)
 end
 
@@ -718,7 +755,7 @@ end
 
 function E.TitleColor(f, l, from, to)
     if from[1] == to[1] and from[2] == to[2] and from[3] == to[3] then
-        l.label:SetTextColor(to[1], to[2], to[3])
+        DUI.Palette.Paint(l.label, "SetTextColor", to, 1)
         return
     end
     lerpColor(l.label, from, to, Motion.SLOW, "quests:title:" .. tostring(f.key))

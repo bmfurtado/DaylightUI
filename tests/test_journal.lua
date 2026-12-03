@@ -125,6 +125,46 @@ T.test("journal: nothing of Daylight UI's runs inside the world map; the journal
     _G.UpdateUIPanelPositions = nil
 end)
 
+-- A player's report: with OpenMap, its dungeon panel (Bosses, Quests, Loot) never
+-- showed; the quest journal stayed on top. OpenMap docks that panel inside the
+-- game's quest log, far above the log's own pieces, and shows or hides it from its
+-- own side buttons. When the journal was the log's child it lay under it; from
+-- its holder it has to step aside while such a panel covers the log.
+T.test("journal: steps aside while another addon's panel covers the quest log", function()
+    local J = load()
+    local f = open(J)
+    T.eq(J.holder:IsShown(), true)
+    local side = CreateFrame("Frame", nil, QuestMapFrame)
+    side:SetAllPoints(QuestMapFrame)
+    side:SetSize(QuestMapFrame:GetSize())   -- the fake game lays out nothing
+    side:SetFrameLevel(QuestMapFrame:GetFrameLevel() + 600)
+    local before = #stub.tickers
+    side:Show()
+    stub.Advance(0.2)
+    stub.RunOnUpdate(J.holder, 0.2)
+    T.eq(J.holder:IsShown(), false, "the other panel shows, not the journal over it")
+    -- Its own quests tab hides that panel again: the journal comes back. The
+    -- holder is hidden now (no OnUpdate), so a slow ticker looks for that.
+    side:Hide()
+    stub.RunTickers()
+    T.eq(J.holder:IsShown(), true, "back when the panel goes")
+    T.eq(f:IsVisible(), true)
+    local live = 0
+    for i = before + 1, #stub.tickers do if not stub.tickers[i].cancelled then live = live + 1 end end
+    T.truthy(#stub.tickers > before, "a ticker looked while the journal stood aside")
+    T.eq(live, 0, "the ticker stops once the journal is back")
+    -- A small button another addon puts in the log is no reason to step aside.
+    local button = CreateFrame("Button", nil, QuestMapFrame)
+    button:SetSize(24, 24)
+    button:SetPoint("TOPLEFT", QuestMapFrame, "TOPLEFT")
+    button:SetFrameLevel(QuestMapFrame:GetFrameLevel() + 900)
+    button:Show()
+    stub.Advance(0.2)
+    stub.RunOnUpdate(J.holder, 0.2)
+    T.eq(J.holder:IsShown(), true, "a small button leaves the journal shown")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 T.test("journal: footer buttons sized by their words, Show on map never cut", function()
     local J = load()
     local f = open(J)
@@ -1210,4 +1250,39 @@ T.test("journal: a zone opening lifts its quests in, the chevron turns, the zone
     T.truthy(zone.chevKey and zone.chevAt == 0, "the chevron turns back open")
     local zones = shown(f.list.stack.pieces, "zone")
     T.truthy(#zones < 2 or zones[2].glideKey ~= nil, "the next zone glides to its spot")
+end)
+
+-- In a dungeon the party's quest updates come many times a second. Each one
+-- rebuilt the rows under the mouse, so a click on a quest, Track or Back never
+-- landed. A log event with nothing new leaves the page alone.
+T.test("journal: quest log events with nothing new leave the rows under the mouse alone", function()
+    local J = load()
+    local f = open(J)
+    local s = f.list.stack
+    local begins = 0
+    local real = s.Begin
+    s.Begin = function(self, ...) begins = begins + 1; return real(self, ...) end
+    local before = row(f, 1)
+    for _ = 1, 20 do
+        stub.FireEvent("QUEST_LOG_UPDATE")
+        stub.FireEvent("UNIT_QUEST_LOG_CHANGED", "party1")
+        stub.RunTimers()
+    end
+    T.eq(begins, 0, "no rebuild for the same log")
+    T.truthy(row(f, 1) == before and before:IsShown(), "the same row stays put")
+    QW.state.quests[3].objs[1].have = 2
+    QW.state.quests[3].objs[1].text = "Okra: 2/3"
+    stub.FireEvent("QUEST_LOG_UPDATE")
+    stub.RunTimers()
+    T.eq(begins, 1, "a real change still refills")
+    row(f, 1):Click()
+    T.eq(f.quest:IsShown(), true, "the click opens its page")
+    local pageBegins = 0
+    local qs = f.quest.stack
+    local realQ = qs.Begin
+    qs.Begin = function(self, ...) pageBegins = pageBegins + 1; return realQ(self, ...) end
+    for _ = 1, 5 do stub.FireEvent("QUEST_LOG_UPDATE"); stub.RunTimers() end
+    T.eq(pageBegins, 0, "the page and its Back line stay put too")
+    f.quest.stack.pieces[1]:Click()
+    T.eq(f.list:IsShown(), true, "Back works")
 end)

@@ -271,13 +271,18 @@ end)
 
 -- The row's own set saves outside DUI:Set, so no SettingChanged redraws the
 -- window: the reset arrow has to redraw its row, as the menu does on a pick.
-local function areaRow(rows)
-    for _, row in ipairs(rows) do
-        if row.item.label == "Play area" then return row end
+T.test("play area: the reset arrow redraws its row", function()
+    local DUI = login()
+    DUI.Movers.SetPlayArea("16:9")
+    stub.Dismiss()
+    stub.RunTimers()
+    DUI.OptionsPanel.Show("appearance")
+    local row
+    for _, card in ipairs(DUI.OptionsPanel.PageFrame().cards) do
+        for _, r in ipairs(card.rows) do
+            if r.item.label == "Play area" then row = r end
+        end
     end
-end
-
-local function resetsArea(DUI, row)
     T.truthy(row, "the Play area row")
     T.eq(row.control.text:GetText(), "16:9")
     T.truthy(row.reset:IsShown(), "off its default: the arrow")
@@ -286,17 +291,4 @@ local function resetsArea(DUI, row)
     T.eq(row.control.text:GetText(), "Full screen", "the box shows it")
     stub.RunOnUpdate(DUI.Motion.Driver(), 1)   -- the arrow fades out
     T.falsy(row.reset:IsShown(), "and the arrow leaves")
-end
-
-T.test("play area: the reset arrow redraws its row", function()
-    local DUI = login()
-    DUI.Movers.SetPlayArea("16:9")
-    stub.Dismiss()
-    stub.RunTimers()
-    DUI.OptionsPanel.Show("appearance")
-    local rows = {}
-    for _, card in ipairs(DUI.OptionsPanel.PageFrame().cards) do
-        for _, row in ipairs(card.rows) do rows[#rows + 1] = row end
-    end
-    resetsArea(DUI, areaRow(rows))
 end)

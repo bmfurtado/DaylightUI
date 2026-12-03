@@ -81,13 +81,17 @@ local lines = {}       -- key -> the list line showing it (Parts.Shine after a p
 local checking = nil   -- the key being searched now
 local checkingID, checkingFn, checkingBg   -- its search, to stop a background one when the player picks
 local postedKeys = {}  -- key -> true: posted this visit, so an earlier search of it is old news
+-- key -> the row's worth before its first post this visit. Posting part of a
+-- stack lowers its worth, and sorting by the new one moved the row down the
+-- list under the mouse, so it keeps its place until the Auction House closes.
+local heldWorth = {}
 local asked = nil      -- the low-price question waiting for a second Post click: key .. qty .. unit
 local busy = false     -- a post is out
 local ownedRead = false
 local quietUntil = 0
 local waking = false
 local waiting = {}   -- itemID -> true: a row's item isn't loaded yet, its name comes with its ITEM_DATA_LOAD_RESULT
-local kinds, takes = {}, {}  -- ns.Post.Kind and ns.Post.Sellable, until the bags change
+local kinds, takes = {}, {}  -- ns.Post.Kind and ns.Post.Sellable's yes, until the bags change
 -- What the game said about each bag item, kept: the client can forget an item
 -- it knew for a moment (seen after a full scan), and every click repaints the
 -- list, so a forgotten name would turn lines into "Item 1234" under "Other"
@@ -316,10 +320,21 @@ local function makeRow(key)
     return r
 end
 
--- Does the game take a stack of it? Asked once until the bags change.
+-- Does the game take a stack of it? A yes is kept until the bags change. A no is
+-- asked again on the next fill: right after login, or while a full scan keeps the
+-- game busy, it can refuse an item it will take a moment later, and a kept no hid
+-- that item until the Auction House was opened again. An item not loaded yet is
+-- watched, so its load fills the list again.
 local function sellable(key)
-    if takes[key] == nil then takes[key] = ns.Post.Sellable(key) end
-    return takes[key]
+    if takes[key] then return true end
+    local yes = ns.Post.Sellable(key)
+    if yes then
+        takes[key] = true
+        return true
+    end
+    local id = ns.Items.ID(key)
+    if id and not infoOf(id) then waiting[id] = true end
+    return false
 end
 
 -- Every bag item the Auction House takes, with its price.
@@ -375,8 +390,9 @@ function P.Headings()
     end)
     for _, h in ipairs(list) do
         table.sort(h.rows, function(a, b)
-            if (a.worth ~= nil) ~= (b.worth ~= nil) then return a.worth ~= nil end
-            if a.worth and a.worth ~= b.worth then return a.worth > b.worth end
+            local aw, bw = heldWorth[a.key] or a.worth, heldWorth[b.key] or b.worth
+            if (aw ~= nil) ~= (bw ~= nil) then return aw ~= nil end
+            if aw and aw ~= bw then return aw > bw end
             if a.name ~= b.name then return a.name < b.name end
             return a.key < b.key
         end)
@@ -693,6 +709,7 @@ local function posted(r, qty, unit)
     end
     P.checked[r.key] = nil   -- yours is up now: its price is searched again
     postedKeys[r.key] = true
+    if heldWorth[r.key] == nil then heldWorth[r.key] = r.worth end
     P.edit = nil
     local nextRow = nextAfter(r.key)
     local text = format(L["Posted %d %s at %s each."], qty, r.name, money(unit))
@@ -1068,7 +1085,7 @@ local function paintForm(r)
     Parts.SetItemIcon(right.icon, r.icon, r.quality)
     right.title:SetText(r.name)
     local qc = { Parts.QualityColor(r.quality) }
-    right.title:SetTextColor(qc[1], qc[2], qc[3])
+    DUI.Palette.Paint(right.title, "SetTextColor", qc, 1)
     local d = r.d
     local meta = format(L["%d in your bags"], r.have)
     if d.usual then meta = meta .. SEP .. format(L["usual %s"], money(d.usual)) end
@@ -1548,6 +1565,7 @@ end
 local function forget()
     P.checked, checking, busy, ownedRead, kinds, takes = {}, nil, false, false, {}, {}
     checkingID, checkingFn, postedKeys, asked = nil, nil, {}, nil
+    heldWorth = {}
     P.message, P.selling, P.edit = nil, nil, nil
 end
 

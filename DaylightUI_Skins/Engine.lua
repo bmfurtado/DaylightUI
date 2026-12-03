@@ -85,10 +85,23 @@ end
 -- Per-addon switches for third-party skins, shown only while that addon is
 -- installed. spec: key (stored as addonSkins.<key>), label, desc, and either
 -- addon (an addon name) or present() for libraries embedded in other addons.
+-- A switch added after the options page is built (a plugin's skin, through
+-- DUI.Skins.Register with a switch) joins the page through Engine.OnSwitchAdded.
 Engine.ADDON_SWITCHES = {}
 function Engine.AddonSwitch(spec)
+    for _, s in ipairs(Engine.ADDON_SWITCHES) do
+        if s.key == spec.key then return end
+    end
     Engine.ADDON_SWITCHES[#Engine.ADDON_SWITCHES + 1] = spec
     ns.DEFAULTS.addonSkins[spec.key] = true -- on by default
+    -- The profile in use took its defaults when the module registered: give it
+    -- this one too, or the switch would read off while the skin runs.
+    local DB = DUI.DB
+    local mods = DB and DB.Active and DB.Active().modules
+    if type(mods) == "table" and type(mods.Skins) == "table" then
+        DB.MergeDefaults(mods.Skins, { addonSkins = { [spec.key] = true } })
+    end
+    if Engine.OnSwitchAdded then Engine.OnSwitchAdded(spec) end
 end
 
 function Engine.Installed(spec)
@@ -100,9 +113,15 @@ end
 -- Lets plugins register skins for other addons and reuse the Kit.
 DUI.Skins = DUI.Skins or {}
 DUI.Skins.Kit = function() return ns.Kit end
+-- def.switchSpec (a plugin's skin): its own switch on the page, like the
+-- built-in addon skins', stored as addonSkins.<def.switch>.
 function DUI.Skins.Register(def)
     if def.thirdParty == nil then def.thirdParty = true end
     def.pack = def.pack or "addons"
+    if def.switch and type(def.switchSpec) == "table" then
+        def.switchSpec.key = def.switch
+        Engine.AddonSwitch(def.switchSpec)
+    end
     return Engine.Register(def)
 end
 DUI.Skins.Safe = Engine.Safe
@@ -345,7 +364,7 @@ function Engine.Dump(obj, depth, indent)
     indent = indent or ""
     local keys = {}
     for k, v in pairs(obj) do
-        if type(k) == "string" and type(v) == "table" and v.GetObjectType then keys[v] = k end
+        if type(k) == "string" and DUI.Readable(v) and v.GetObjectType then keys[v] = k end
     end
     if obj.GetRegions then
         for _, r in ipairs({ obj:GetRegions() }) do DUI.Print(indent .. "  " .. describe(r, keys)) end

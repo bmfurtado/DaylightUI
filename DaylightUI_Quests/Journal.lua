@@ -69,7 +69,7 @@ local function sound(name) if DUI.Sound then DUI.Sound.Play(name) end end
 local function tex(parent, layer, c)
     local t = parent:CreateTexture(nil, layer)
     t:SetTexture(Journal.WHITE)
-    if c then t:SetVertexColor(c[1], c[2], c[3], c[4] or 1) end
+    if c then DUI.Palette.Paint(t, "SetVertexColor", c, c[4] or 1) end
     return t
 end
 
@@ -211,8 +211,8 @@ local function makeZone(parent)
     b.line:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
     local function paint(over)
         local c = over and Style.INK.VALUE or Journal.ZONE_TEXT
-        b.text:SetTextColor(c[1], c[2], c[3])
-        b.chevron:SetVertexColor(c[1], c[2], c[3], 1)
+        DUI.Palette.Paint(b.text, "SetTextColor", c, 1)
+        DUI.Palette.Paint(b.chevron, "SetVertexColor", c, 1)
     end
     b.Paint = paint
     b:SetScript("OnEnter", function() paint(true) end)
@@ -303,7 +303,7 @@ local function makeQuest(parent)
     b.level = Style.Text(b, Style.SIZE.small, "RIGHT")
     b.level:SetWidth(20)
     b.level:SetPoint("LEFT", b, "LEFT", 10, 0)
-    b.level:SetTextColor(Journal.LEVEL_TEXT[1], Journal.LEVEL_TEXT[2], Journal.LEVEL_TEXT[3])
+    DUI.Palette.Paint(b.level, "SetTextColor", Journal.LEVEL_TEXT, 1)
     b.prog = Style.Text(b, Style.SIZE.small, "RIGHT")
     b.prog:SetPoint("RIGHT", b, "RIGHT", -6, 0)
     b.title = Style.Text(b, Style.SIZE.body, "LEFT")
@@ -425,7 +425,7 @@ function Journal.FillList(lift)
             end
             z.text:SetText(db.journalZoneCaps ~= false and DUI.Style.Upper(g.name) or g.name)
             z.count:SetText(folded and tostring(#list) or "")
-            z.count:SetTextColor(Journal.VALUE[1], Journal.VALUE[2], Journal.VALUE[3])
+            DUI.Palette.Paint(z.count, "SetTextColor", Journal.VALUE, 1)
             -- The chevron turns (FAST) when its own zone folds or opens; a reused one snaps.
             local turn = folded and math.pi / 2 or 0
             z.chevKey = z.chevKey or {}
@@ -454,7 +454,7 @@ function Journal.FillList(lift)
     local over = data.count > data.max
     DUI.Win.Parts.Count(f.list.count, data.count .. "/" .. data.max)
     local c = over and Style.INK.BAD or Journal.VALUE
-    f.list.count:SetTextColor(c[1], c[2], c[3])
+    DUI.Palette.Paint(f.list.count, "SetTextColor", c, 1)
     if lift then Win().Feel.Stagger(s.pieces, 0) end
 end
 
@@ -494,7 +494,7 @@ local function paintObj(b, o, lk)
     b.text:SetText(o.text or "")
     local done = o.done == true
     local c = done and Style.INK.GOOD or Journal.TEXT
-    b.text:SetTextColor(c[1], c[2], c[3])
+    DUI.Palette.Paint(b.text, "SetTextColor", c, 1)
     local frac
     if o.kind == "count" and (o.need or 0) > 0 then
         DUI.Win.Parts.Count(b.count, o.have .. "/" .. o.need, o.text)
@@ -506,7 +506,7 @@ local function paintObj(b, o, lk)
         b.count:SetText("")
     end
     local cc = done and Style.INK.GOOD or { Style.Pop() }   -- a count in progress uses the accent
-    b.count:SetTextColor(cc[1], cc[2], cc[3])
+    DUI.Palette.Paint(b.count, "SetTextColor", cc, 1)
     local bar = frac ~= nil
     b.bar:SetShown(bar)
     if bar then
@@ -1230,18 +1230,50 @@ function Journal.Arrive()
     if id and not late and find(id) then Journal.ShowQuest(id, true) else Journal.ShowList(true) end
 end
 
+-- Whether two reads of the log hold the same values. A value the client keeps
+-- secret can't be compared, so it counts as a change.
+local function sameRead(a, b, depth)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" or depth > 6 then return false end
+    for k, v in pairs(a) do
+        local w = b[k]
+        if DUI.IsSecret(v) or DUI.IsSecret(w) then return false end
+        if type(v) == "table" then
+            if not sameRead(v, w, depth + 1) then return false end
+        elseif type(v) ~= "function" and v ~= w then
+            return false
+        end
+    end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+Journal.SameRead = function(a, b) return sameRead(a, b, 0) end
+
 -- Re-read the log and fill the visible page (no lift, it's an update).
-function Journal.Refresh(lift)
+-- onlyIfChanged: a quest log event. In a dungeon the party's quest updates
+-- fire many times a second, and every refill rebuilt the rows under the mouse,
+-- so a click on a quest, Track or Back never landed. Those refill only when
+-- something the page shows is different.
+function Journal.Refresh(lift, onlyIfChanged)
     if not (f and f:IsVisible()) then return end
-    data = Journal.Read()
+    local fresh = Journal.Read()
+    if onlyIfChanged and sameRead(data, fresh, 0) then return end
+    data = fresh
     if S.page == "quest" and S.quest and find(S.quest) then Journal.FillQuest(lift) else Journal.ShowList(lift) end
 end
 
-local pending = false
-function Journal.Soon()
+-- The log events that fire often and need a refill only when the read changes.
+Journal.QUIET = { QUEST_LOG_UPDATE = true, UNIT_QUEST_LOG_CHANGED = true }
+local pending, onlyQuiet = false, true
+function Journal.Soon(quiet)
+    if not quiet then onlyQuiet = false end
     if pending then return end
     pending = true
-    local function run() pending = false; DUI.SafeCall(Journal.Refresh, false) end
+    local function run()
+        local check = onlyQuiet
+        pending, onlyQuiet = false, true
+        DUI.SafeCall(Journal.Refresh, false, check)
+    end
     if C_Timer and C_Timer.After then C_Timer.After(0, run) else run() end
 end
 
@@ -1259,7 +1291,7 @@ function Journal.OnEvent(event, id)
         local now = call(api(C_SuperTrack, "GetSuperTrackedQuestID"))
         if type(now) == "number" and now ~= 0 and now ~= S.quest and find(now) then Journal.ShowQuest(now, true) end
     end
-    Journal.Soon()
+    Journal.Soon(Journal.QUIET[event] == true)
 end
 
 Journal.EVENTS = { "QUEST_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED", "QUEST_LOG_UPDATE", "QUEST_WATCH_LIST_CHANGED", "QUEST_ACCEPTED", "QUEST_REMOVED",
@@ -1351,7 +1383,7 @@ end
 -- The panel's background at `journalOpacity`.
 function Journal.PaintBack()
     local bg = Style.BACKGROUND
-    f.bg:SetVertexColor(bg[1], bg[2], bg[3], db.journalOpacity)
+    DUI.Palette.Paint(f.bg, "SetVertexColor", bg, db.journalOpacity)
 end
 
 -- The holder shows while the journal is on and the game's panel is on screen,
@@ -1365,6 +1397,40 @@ function Journal.Inside()
     return DUI.Pad.On() == true
 end
 
+-- Another addon's panel docked in the game's quest log (OpenMap's dungeon panel:
+-- Bosses, Quests, Loot) covers it from far above the log's own pieces. When the
+-- journal was the log's child it lay under such a panel; from its holder it steps
+-- aside instead. A small button another addon puts in the log doesn't count.
+Journal.COVER_EVERY = 0.2
+function Journal.Covered(qm)
+    local w, h = qm:GetWidth(), qm:GetHeight()
+    if not (plainNumber(w) and plainNumber(h)) or w <= 0 or h <= 0 then return false end
+    local mine = f:GetFrameLevel()
+    for _, c in ipairs({ qm:GetChildren() }) do
+        if c ~= f and not (c.IsForbidden and c:IsForbidden()) and c:IsShown() then
+            local level, cw, ch = c:GetFrameLevel(), c:GetWidth(), c:GetHeight()
+            if plainNumber(level) and level > mine and plainNumber(cw) and plainNumber(ch)
+                and cw >= w * 0.8 and ch >= h * 0.5 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Looked at every COVER_EVERY on the holder's tick (it walks the log's children),
+-- at once from the map's hooks. While stepped aside the holder is hidden, so a
+-- slow ticker looks for the panel going away, and stops with it or the map.
+local ticking, coverAt, covered, aside = false, 0, false, nil
+local function stepAside(on)
+    if on and not aside then
+        aside = C_Timer.NewTicker(Journal.COVER_EVERY, function() Journal.Follow() end)
+    elseif not on and aside then
+        aside:Cancel()
+        aside = nil
+    end
+end
+
 function Journal.Follow()
     local qm = Journal.Panel()
     if not (holder and qm and f) then return end
@@ -1374,6 +1440,17 @@ function Journal.Follow()
         f:SetAllPoints(qm)
     end
     if f:GetParent() == qm or not (f:IsShown() and qm:IsVisible()) then
+        stepAside(false)
+        if holder:IsShown() then holder:Hide() end
+        return
+    end
+    local now = GetTime()
+    if not ticking or now >= coverAt then
+        coverAt = now + Journal.COVER_EVERY
+        covered = Journal.Covered(qm)
+    end
+    stepAside(covered)
+    if covered then
         if holder:IsShown() then holder:Hide() end
         return
     end
@@ -1397,7 +1474,11 @@ function Journal.Build()
     holder = CreateFrame("Frame", "DaylightUIQuestJournalHolder", UIParent)
     holder:SetAllPoints(UIParent)
     holder:Hide()
-    holder:SetScript("OnUpdate", Journal.Follow)
+    holder:SetScript("OnUpdate", function()
+        ticking = true
+        Journal.Follow()
+        ticking = false
+    end)
     Journal.holder = holder
     -- Shown with the map (the game's OnShow has laid the panel out by then; once
     -- more a frame later in case it lays it out after), and after the map's side

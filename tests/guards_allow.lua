@@ -198,6 +198,7 @@ return {
         ["DaylightUI_QoL/AfkFacts.lua"] = 2,
         ["DaylightUI_QoL/Camera.lua"] = 2,
         ["DaylightUI_QoL/Campfire.lua"] = 3,
+        ["DaylightUI_QoL/LastLight.lua"] = 1,
         ["DaylightUI_QoL/CursorRing.lua"] = 2,
         ["DaylightUI_QoL/Defaults.lua"] = 2,
         ["DaylightUI_QoL/Delete.lua"] = 2,
@@ -298,5 +299,6 @@ return {
     rules = {
         ["Motion.lua|special-frames"] = "Motion.EscapeFor, the one Escape stand-in every window of ours uses",
         ["Tips.lua|tooltip-hook"] = "Tips.OnFill, the one tooltip hook every module uses: it skips other addons' hidden scanners",
+        ["DaylightUI_UnitFrames/UnitFrames.lua|class-icon-art"] = "UF.GameClassIcon, the icon set's \"Classic\" style itself, read through DUI.ClassIcon",
     },
 }

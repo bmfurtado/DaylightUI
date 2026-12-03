@@ -1051,7 +1051,10 @@ local function makeHandle(e)
             if not Movers.Locked(e.key) then Movers.Reset(e.key) end
         elseif button == "LeftButton" and not h.dragging then
             local Ctrl = type(IsControlKeyDown) == "function" and IsControlKeyDown() == true
-            if Ctrl and editor and editor.key and editor.key ~= e.key and DUI.Motion.Shown(editor) then
+            local Alt = type(IsAltKeyDown) == "function" and IsAltKeyDown() == true
+            if Alt then
+                Movers.CycleUnder(e.key)
+            elseif Ctrl and editor and editor.key and editor.key ~= e.key and DUI.Motion.Shown(editor) then
                 Movers.ToggleInGroup(editor.key, e.key)
                 Movers.RefreshEditor()
                 if DUI.Sound then DUI.Sound.Play("snap") end
@@ -1169,17 +1172,20 @@ function Movers.OptionsOf(key)
         elseif bar then o = { "ActionBars.barlayout", "bars." .. bar .. ".visible" } end
     end
     local Options = DUI.Options
-    if o and Options and Options.GetPage(o[1]) then return o[1], o[2] end
+    if o and Options and Options.GetPage(o[1]) then return o[1], o[2], o[3] end
 end
 
 -- Done placing it: unlock mode ends and the options window opens at the
 -- piece's settings.
 function Movers.OpenOptions(key)
-    local page, jump = Movers.OptionsOf(key)
+    local page, jump, also = Movers.OptionsOf(key)
     if not page then return end
     Movers.Lock()
     DUI.OptionsPanel.Show(page)
-    if jump then DUI.OptionsPanel.JumpTo({ jump }) end
+    -- also: the same row by "<scope>:<key>" (a plugin's row on another module's
+    -- page), tried first: there a bare key could be that module's own setting.
+    if also then DUI.OptionsPanel.JumpTo({ also, jump })
+    elseif jump then DUI.OptionsPanel.JumpTo({ jump }) end
 end
 
 Movers.EDITOR_BUTTON = 56 -- width of each nudge button and X/Y box
@@ -1259,6 +1265,35 @@ function Movers.Overlapping(key)
     end
     return out
 end
+-- Alt-click on stacked handles: the clicked one goes to the back and the next
+-- one under the mouse comes up with its editor open, so every handle in a pile
+-- can be reached by Alt-clicking again. Only Raise is used: each handle under
+-- the mouse is raised in the new order, bottom first.
+function Movers.CycleUnder(key)
+    local h = handles[key]
+    if not (h and h:IsShown()) then return nil end
+    local pile, rank = {}, {}
+    for i, k in ipairs(order) do
+        local o = handles[k]
+        rank[k] = i
+        if o and o:IsShown() and (k == key or o:IsMouseOver()) then pile[#pile + 1] = k end
+    end
+    if #pile < 2 then return nil end
+    -- Top first. The clicked handle took the click, so it's on top of a tie.
+    table.sort(pile, function(a, b)
+        local la, lb = handles[a]:GetFrameLevel() or 0, handles[b]:GetFrameLevel() or 0
+        if la ~= lb then return la > lb end
+        if a == key or b == key then return a == key end
+        return rank[a] > rank[b]
+    end)
+    handles[key]:Raise()
+    for i = #pile, 2, -1 do handles[pile[i]]:Raise() end
+    local nextKey = pile[2]
+    Movers.OpenEditor(nextKey)
+    if DUI.Sound then DUI.Sound.Play("toggle") end
+    return nextKey
+end
+
 Movers.ARROWS = { UP = { 0, 1 }, DOWN = { 0, -1 }, LEFT = { -1, 0 }, RIGHT = { 1, 0 } }
 
 local function nudgeButton(parent, dx, dy, text)
@@ -1448,6 +1483,15 @@ local function buildEditor()
             Movers.OpenEditor(k)
         end, editor:GetWidth() - 32)
     end)
+    editor.under:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        DUI.Tips.Clear()
+        DUI.Tips.Title(L["Frames under this"])
+        DUI.Tips.Hint(string.format(L["Alt-click: %s"], L["a frame sends it to the back, so the one under it comes up"]))
+        DUI.Tips.Flush(GameTooltip)
+        GameTooltip:Show()
+    end)
+    editor.under:HookScript("OnLeave", W.HideTooltip)
     -- Arrow keys nudge it while this is open (Shift moves a grid step). Every
     -- other key passes through to the game, and a box being typed in keeps them.
     editor:EnableKeyboard(true)
@@ -1871,14 +1915,24 @@ Movers.AREAS = {
     { id = "combattext", label = "Combat Text",   match = "^combattext%." },
     { id = "procs",      label = "Proc alerts",   match = "^procs%." },
     { id = "game",       label = "Game Frames",   match = "^game%." },
+    -- The QoL banners and timers all sit near the top middle, on top of one
+    -- another, so each gets its own box under its own name. They used to be
+    -- under Other, so a piece never ticked by itself follows Other's box.
+    { id = "qol",        match = "^qol%.", each = true, from = "other" },
     { id = "other",      label = "Other",         match = "" },
 }
 
-function Movers.AreaOf(key)
+local function areaFor(key)
     for _, a in ipairs(Movers.AREAS) do
-        if string.find(key, a.match) then return a.id end
+        if string.find(key, a.match) then return a end
     end
-    return "other"
+end
+
+-- An area with `each` gives every handle its own box, named by its key.
+function Movers.AreaOf(key)
+    local a = areaFor(key)
+    if not a then return "other" end
+    return a.each and key or a.id
 end
 
 -- Account-wide, like the test box's choices.
@@ -1888,7 +1942,15 @@ local function hiddenAreas()
     return root.unlockHidden
 end
 
-function Movers.AreaShown(id) return hiddenAreas()[id] ~= true end
+function Movers.AreaShown(id)
+    local hidden = hiddenAreas()
+    local v = hidden[id]
+    if v == nil then
+        local a = entries[id] and areaFor(id)
+        if a and a.each and a.from then v = hidden[a.from] end
+    end
+    return v ~= true
+end
 
 -- A frame in use whose handle would show while unlocked, whatever the box says.
 function Movers.InUse(key)
@@ -1903,7 +1965,14 @@ function Movers.Areas()
         if Movers.InUse(key) then used[Movers.AreaOf(key)] = true end
     end
     for _, a in ipairs(Movers.AREAS) do
-        if a.label and used[a.id] and not seen[a.id] then
+        if a.each then
+            local own = {}
+            for _, key in ipairs(order) do
+                if used[key] and areaFor(key) == a then own[#own + 1] = { key = key, label = entries[key].label } end
+            end
+            table.sort(own, function(x, y) return L[x.label] < L[y.label] end)
+            for _, row in ipairs(own) do out[#out + 1] = row end
+        elseif a.label and used[a.id] and not seen[a.id] then
             seen[a.id] = true
             out[#out + 1] = { key = a.id, label = a.label }
         end
@@ -1933,7 +2002,11 @@ end
 function Movers.SetAreaShown(id, on)
     on = on and true or false
     if Movers.AreaShown(id) == on then return end
-    hiddenAreas()[id] = (not on) or nil
+    -- A box that follows another keeps an explicit "shown", or it would fall
+    -- back to the other box again.
+    local a = entries[id] and areaFor(id)
+    if a and a.each and a.from then hiddenAreas()[id] = not on
+    else hiddenAreas()[id] = (not on) or nil end
     if Movers.unlocked then
         local list = {}
         for _, key in ipairs(order) do
@@ -1991,8 +2064,8 @@ local function showShade(on)
         shade.re = shade:CreateTexture(nil, "BORDER")
     end
     local c, b = DUI.Style.BACKGROUND, DUI.Style.BAND
-    for _, side in ipairs({ shade.l, shade.r }) do side:SetColorTexture(c[1], c[2], c[3], Movers.SHADE_ALPHA) end
-    for _, edge in ipairs({ shade.le, shade.re }) do edge:SetColorTexture(b[1], b[2], b[3], 0.9) end
+    for _, side in ipairs({ shade.l, shade.r }) do DUI.Palette.Paint(side, "SetColorTexture", c, Movers.SHADE_ALPHA) end
+    for _, edge in ipairs({ shade.le, shade.re }) do DUI.Palette.Paint(edge, "SetColorTexture", b, 0.9) end
     layoutShade()
     shade:Show()
 end

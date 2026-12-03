@@ -11,7 +11,40 @@
 local _, DUI = ...
 
 DUI.PatchNotes = {
-    { version = "Unreleased" },
+    { version = "Unreleased", new = {
+        { "Unlock mode", "Alt-click a frame's handle to reach the one under it, and each Quality of Life banner and timer has its own box in the unlock list" },
+        { "Quality of Life", "Battleground timers: a new start countdown, and in Alterac Valley and Arathi Basin each side's towers, graveyards or bases, how long until a base being taken falls (even after a /reload), which side wins Arathi Basin first, and Shift-click a base to tell your team" },
+    }, fixed = {
+        { "Guild", "The guild roster shows your guild in battlegrounds and boss fights even if you hadn't opened it before, instead of an empty list" },
+        { "Tooltip", "Spell tooltips show the spell's range again when it also has a cooldown" },
+        { "Group finder", "Open spots in groups bigger than five (like Upper Blackrock Spire) no longer all show as tank spots" },
+        { "Action bars", "Macro names stay hidden when Show macro names is off, and switched-off keybinds stay hidden after a color change" },
+        { "Unit frames", "Small incoming heals and shields on angled health bars keep a clean slanted edge instead of a jagged step" },
+        { "Appearance", "Each card under Themes shows that theme's own border and window colors, not the look you have on now" },
+        { "Auction House", "Selling part of a stack no longer moves that item down the Sell list, so Post goes on to the next item" },
+        { "Quests", "The quest log no longer keeps redrawing in dungeons, so clicking a quest, Track or Back works again" },
+        { "Professions", "A profession's tab opens it again after you train its next rank, without a /reload" },
+    } },
+    { version = "2.6", date = "2026-12-02", summary = "Daylight UI's own guild window, a warm Last light scene when you die, and lots of fixes.", new = {
+        { "Guild", "The guild window is now Daylight UI's own: search and filter the roster, a member's card beside the list, guild chat, news and info in one place. The swap icon in its header gives the game's window back" },
+        { "Quality of Life", "Last light: dying dims the screen to a warm pool of light around you, and coming back to life opens it again (Quality of Life > Resting, on for new profiles)" },
+        { "Plugins", "Each window skin a plugin adds has its own switch under Game window skins > Other addons, and plugins can put marks on quest titles in the tracker" },
+        { "Bags", "A key binding that opens and closes your saved bank from anywhere (Key Bindings > Daylight UI; thanks Jensry)" },
+        { "Damage meter", "Meter windows can let your clicks pass through to the world, always or only in combat" },
+    }, fixed = {
+        { "Combat", "Less stuttering in fights and on target switches: action buttons, threat glows and angled frames redraw only what changed" },
+        { "Professions", "Crafting many items in a row with the profession window open no longer makes the game stutter" },
+        { "Loot rolls", "Need, Greed and Pass on the roll cards answer every click again, also with OneForAll's Move Blizzard windows on" },
+        { "Cooldown Manager", "Shows the rank you actually cast (like Prayer of Mending), Improved Stormstrike's buff again, and hides Devotion Aura and Righteous Fury out of combat again" },
+        { "Damage meter", "Right-clicking a meter row opens its breakdown again, and spells in the breakdown show their tooltip" },
+        { "Personal display", "Set to Only when something changes, it comes back again when your health or power changes" },
+        { "Tooltip", "Hovering a creature or a world object no longer sometimes shows its fight pill without a name (thanks Ángel)" },
+        { "Tooltip", "Buff and debuff tooltips now wear the same frame as your other tooltips" },
+        { "Auction House", "The Sell tab lists all your sellable items right after login, and Shift prices the whole stack you see in your bags" },
+        { "Quality of Life", "Right-click fishing works over schools of fish and floating wreckage, and recasts if you click away from the bobber" },
+        { "Translations", "Spanish is now complete, Chinese gets more lines, and Forever's own dungeons and boat stops on the map show in your language (thanks Ángel and Levis)" },
+        { "Little touches", "Big game windows like Transmogrify stay on screen at a large UI size, the quest list keeps its gap under the minimap (thanks Levis), OpenMap's dungeon panel shows over the quest list, summon and loot roll icons take a new accent color at once, and the game's swing timer stays hidden after you show the UI again" },
+    } },
     { version = "2.5.6", date = "2026-12-01", summary = "Plugins can now restyle Daylight UI, Shift shows one item's vendor price, two new nameplate options, and lots of fixes.", new = {
         { "Tooltip", "Hold Shift over a stack to see what one of them sells for at a vendor" },
         { "Nameplates", "Enemy players' names can show in the game's pure red, and health bars can fill from the right (thanks tr1age)" },

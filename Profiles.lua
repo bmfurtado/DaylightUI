@@ -816,8 +816,10 @@ function Profiles.Build(shared, from, keep)
     p.tagLetters1 = true   -- a new profile starts on the player's own letters (a copy keeps the pick it copied)
     p.tipStyle1 = true     -- and in Rich tooltips, the default
     p.procsOff1 = true     -- and with Proc Alerts on, the default
+    p.lastLightOff1 = true -- and with Last light on
     p.plateLow1 = true     -- and with nameplates at today's height
     p.questDone1 = true    -- and with the bags' done quest item mark on
+    p.bgTimersOff1 = true  -- and with the battleground timers on, never asked about them
     -- A shared or blank profile picks up this client's font now, like a brand
     -- new profile does (DB.lua). A copy keeps the pick of the one it copies.
     if shared and DB.NonLatinClient() and p.general.localFont == nil then p.general.localFont = true end

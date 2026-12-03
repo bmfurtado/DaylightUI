@@ -30,6 +30,31 @@ T.test("the client's locale is read before Core.lua", function()
     end)
 end)
 
+-- The dungeons the client's map table doesn't list yet carry a name of their own,
+-- which the world map's pin tooltips show in English on every client. What a
+-- player sees is the pin's title on its zone map.
+T.test("the map pins' own dungeon names show in the client's language", function()
+    local titles = {}
+    withLocale("esES", function()
+        stub.Load{ login = false, skins = true }
+        local P = stub.skins.MapPins
+        _G.C_Map = _G.C_Map or {}
+        C_Map.GetMapInfo = function() return { mapType = P.ZONE } end
+        for _, e in ipairs(P.ENTRANCES) do
+            if not e[2] then
+                for _, pin in ipairs(P.For(e[3])) do
+                    for _, line in ipairs(pin.lines) do titles[line[1]] = true end
+                end
+            end
+        end
+    end)
+    local es = K.LoadLanguage(K.LanguageFiles().esES, "esES")
+    for _, english in ipairs({ "Alcaz Prison", "Blackmaw Hold", "Shaper's Terrace", "Krol'dok Stronghold", "Drowned City" }) do
+        T.truthy(es[english] and es[english] ~= "" and es[english] ~= english, english .. " is translated")
+        T.truthy(titles[es[english]], english .. " shows its Spanish name on the map")
+    end
+end)
+
 -- The language picked on Home, saved account-wide, is put on as the saved
 -- settings load: before any module file runs, so their text reads it too.
 T.test("a picked language shows on Daylight UI's text, the client keeps its own", function()
@@ -164,6 +189,8 @@ T.test("the key set holds the options' and the guide's own text", function()
     T.truthy(keys["Robe of the Evening Star"], "the tooltip sample item name")
     T.truthy(keys["Daylight UI's own card, laid out in rows."], "a tooltip looks sample line")
     T.truthy(keys["Cast, cost and range"], "a tooltip layout piece label")
+    T.truthy(keys["Blackmaw Hold"], "a map pin fallback dungeon name")
+    T.truthy(keys["Powderfuse Port"], "a map pin fallback travel destination name")
 end)
 
 T.test("search finds a setting by its shown text and by its English", function()

@@ -1775,7 +1775,7 @@ T.test("rich tooltip: a recipe hovered on a trainer shows its row's icon, not th
     T.eq(Panel.Get(GameTooltip).items[1].icon.art:GetTexture(), 135846, "anywhere else the spell's own")
 end)
 
-T.test("rich tooltip: a spell's cooldown takes the range's tile", function()
+T.test("rich tooltip: a spell with a cooldown keeps its range tile", function()
     local _, Panel = login("rich")
     spells()
     fillSpell(172, {
@@ -1786,9 +1786,15 @@ T.test("rich tooltip: a spell's cooldown takes the range's tile", function()
     })
     local p = Panel.Get(GameTooltip)
     local tiles = kinds(p, "tiles")[1].list
+    T.eq(#tiles, 4, "cast, cost, range and cooldown")
     T.eq(stub.Text(tiles[1].value), "Instant")
-    T.eq(stub.Text(tiles[3].value), "8 sec")
-    T.eq(stub.Text(tiles[3].caption), "COOLDOWN")
+    T.eq(stub.Text(tiles[3].value), "30 yd")
+    T.eq(stub.Text(tiles[3].caption), "RANGE")
+    T.eq(stub.Text(tiles[4].value), "8 sec")
+    T.eq(stub.Text(tiles[4].caption), "COOLDOWN")
+    local across = 0
+    for _, t in ipairs(tiles) do across = across + t:GetWidth() end
+    T.truthy(across * p:GetScale() < GameTooltip:GetWidth(), "the card is wide enough for all four")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -2034,6 +2040,58 @@ T.test("rich tooltip: in a fight a world object is the pill too, so it never swa
     T.falsy(pill:IsShown(), "Shift: no pill")
     T.truthy(Panel.Get(GameTooltip):IsShown(), "the card")
     stub.shift = false
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Seen in game in a fight: hovering a mining node or a quest object, the pill
+-- came up as an empty box. The game shows a world tooltip a moment before it
+-- fills its lines, and the pill had copied the first line once, empty.
+T.test("rich tooltip: a world object's pill gets its name when the game fills the lines a moment later", function()
+    login("rich")
+    stub.EnterCombat()
+    GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
+    GameTooltip.__unit = nil
+    local data = { type = 4 }
+    for _, fn in ipairs(post.ALL or {}) do fn(GameTooltip, data) end
+    for _, fn in ipairs(post[4] or {}) do fn(GameTooltip, data) end
+    GameTooltip:Show()
+    update()
+    local pill = _G.DaylightUITooltipPill
+    T.truthy(pill and pill:IsShown(), "the pill is up already")
+    T.eq(stub.Text(pill.name) or "", "", "with no name yet")
+    -- The lines arrive: looked at again on the next tick, not every frame.
+    GameTooltip:AddLine("Ox Bones")
+    update()
+    T.eq(stub.Text(pill.name) or "", "", "not before the tick")
+    stub.Advance(0.2)
+    update()
+    T.eq(stub.Text(pill.name), "Ox Bones", "the name once the line is there")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The report it started from: a creature's pill with its level, health and bar
+-- but no name, because the name came back empty on the first fill.
+T.test("rich tooltip: a creature's pill gets its name when the unit's name arrives a moment later", function()
+    login("rich")
+    stub.EnterCombat()
+    stub.units.mouseover = { name = "", isPlayer = false, reaction = 2, level = 41,
+        classification = "elite", health = 87, maxHealth = 100 }
+    GameTooltip_SetDefaultAnchor(GameTooltip, UIParent)
+    GameTooltip.__unit = "mouseover"
+    local data = { type = Enum.TooltipDataType.Unit }
+    for _, fn in ipairs(post.ALL or {}) do fn(GameTooltip, data) end
+    for _, fn in ipairs(post[data.type] or {}) do fn(GameTooltip, data) end
+    GameTooltip:Show()
+    update()
+    local pill = _G.DaylightUITooltipPill
+    T.truthy(pill and pill:IsShown(), "the pill is up already")
+    T.truthy(pill.bar:IsShown(), "with its health")
+    T.eq(stub.Text(pill.name) or "", "", "with no name yet")
+    -- The unit's name loads.
+    stub.units.mouseover.name = "Krol'dok Brute"
+    stub.Advance(0.2)
+    update()
+    T.eq(stub.Text(pill.name), "Krol'dok Brute", "the name once the unit has it")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
