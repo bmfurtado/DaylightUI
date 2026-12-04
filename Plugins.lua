@@ -32,7 +32,7 @@ local L = DUI.L
 local Plugins = {}
 DUI.Plugins = Plugins
 
-DUI.API = { major = 1, minor = 22 }
+DUI.API = { major = 1, minor = 24 }
 
 Plugins.ORDER = 2000 -- plugin sections go after all built-in ones (News is 1000), under their heading
 Plugins.list, Plugins.order = {}, {}
@@ -128,6 +128,9 @@ function Plugins.Register(name, spec, extra)
         website = str(spec.website) or meta(addon, "X-Website"),
         desc = str(spec.desc) or meta(addon, "Notes"),
         needs = Plugins.ParseNeeds(spec.needs),
+        -- 1.23: the names it went by before, so the spots saved under them carry over.
+        formerly = type(spec.formerly) == "string" and { spec.formerly }
+            or type(spec.formerly) == "table" and spec.formerly or nil,
         section = "plugin:" .. name,
         modules = {},
     }
@@ -145,8 +148,37 @@ function Plugins.Register(name, spec, extra)
     end
     Plugins.list[name] = p
     Plugins.order[#Plugins.order + 1] = name
+    if DUI.loggedIn then Plugins.MoveFormerSpots(p) end
     DUI.Fire("PluginsChanged", name)
     return p
+end
+
+-- A renamed plugin (formerly = its old name or names): every mover spot saved
+-- under an old name ("plugin.<old>.<key>") is copied to the new name, once,
+-- where the new name has none yet. The old ones stay, so going back to an
+-- older version of the plugin still finds them. Runs at login before any
+-- module starts, and for a plugin registering later as it registers.
+function Plugins.MoveFormerSpots(only)
+    local spots = DUI.DB.Positions()
+    if type(spots) ~= "table" then return end
+    for _, p in ipairs(only and { only } or Plugins.All()) do
+        for _, old in ipairs(p.formerly or {}) do
+            if type(old) == "string" and old ~= p.name then
+                local from = "plugin." .. old .. "."
+                local moved = {}
+                for k, v in pairs(spots) do
+                    if type(k) == "string" and string.sub(k, 1, #from) == from then
+                        local key = "plugin." .. p.name .. "." .. string.sub(k, #from + 1)
+                        if spots[key] == nil then moved[key] = v end
+                    end
+                end
+                for k, v in pairs(moved) do
+                    spots[k] = type(v) == "table" and { unpack(v) } or v
+                    if type(v) == "table" then for f, x in pairs(v) do spots[k][f] = x end end
+                end
+            end
+        end
+    end
 end
 DUI.RegisterPlugin = Plugins.Register
 
@@ -364,3 +396,101 @@ local function rebuild()
 end
 DUI.On("PluginsChanged", rebuild)
 DUI.On("PacksChanged", rebuild)
+
+-- /dui plugintime: how long each plugin takes, measured for a while. Two
+-- numbers per plugin: the client's own addon profiler (everything its code
+-- runs, sampled once a second) and the calls Daylight UI makes into it
+-- (its settings reacting, its event handlers, Paint, rows on Daylight UI's
+-- pages), which show which part is slow. Nothing is timed between runs.
+local PT = { DEFAULT = 30, MAX = 300 }
+DUI.PluginTime = PT
+
+local function profiler()
+    local P, E = C_AddOnProfiler, Enum and Enum.AddOnProfilerMetric
+    if type(P) ~= "table" or type(E) ~= "table" or type(P.GetAddOnMetric) ~= "function" or not E.RecentAverageTime then
+        return nil
+    end
+    if type(P.IsEnabled) == "function" and not P.IsEnabled() then return nil end
+    return P, E
+end
+
+-- The plugin a call's label names: its name, or its title.
+local function pluginOf(label)
+    if Plugins.list[label] then return label end
+    for name, p in pairs(Plugins.list) do
+        if p.title == label then return name end
+    end
+    return nil
+end
+
+local function finish(run)
+    DUI.callClock = nil
+    PT.running, PT.last = nil, run
+    local rows = {}
+    for name, t in pairs(run.plugins) do
+        local avg = t.samples > 0 and t.frameSum / t.samples or nil
+        rows[#rows + 1] = { name = name, t = t, avg = avg, weight = (avg or 0) * 1000 + t.ms }
+    end
+    table.sort(rows, function(a, b)
+        if a.weight ~= b.weight then return a.weight > b.weight end
+        return a.name < b.name
+    end)
+    if #rows == 0 then
+        DUI.Print(L["No plugins are loaded."])
+        return
+    end
+    DUI.Print(string.format(L["Plugin times over %d seconds:"], run.seconds))
+    for _, r in ipairs(rows) do
+        local p = Plugins.list[r.name]
+        local title = p and p.title or r.name
+        local calls = string.format(L["%d calls from Daylight UI, %.1f ms in all, slowest %.1f ms"],
+            r.t.calls, r.t.ms, r.t.worst)
+        if r.avg then
+            DUI.Print(string.format(L["%s: %.2f ms a frame (peak %.2f); %s"], title, r.avg, r.t.peak, calls))
+        else
+            DUI.Print(string.format("%s: %s", title, calls))
+        end
+    end
+end
+
+-- Starts a run of seconds (PT.DEFAULT when not given). False while one runs.
+function PT.Start(seconds)
+    if PT.running then return false end
+    seconds = math.max(1, math.min(PT.MAX, math.floor(tonumber(seconds) or PT.DEFAULT)))
+    local run = { seconds = seconds, plugins = {} }
+    for name in pairs(Plugins.list) do
+        run.plugins[name] = { calls = 0, ms = 0, worst = 0, samples = 0, frameSum = 0, peak = 0 }
+    end
+    PT.running = run
+    DUI.callClock = function(label, ms)
+        local name = pluginOf(label)
+        local t = name and run.plugins[name]
+        if not t then return end
+        t.calls, t.ms = t.calls + 1, t.ms + ms
+        if ms > t.worst then t.worst = ms end
+    end
+    local P, E = profiler()
+    local left = seconds
+    local function tick()
+        if PT.running ~= run then return end
+        if P then
+            for name, t in pairs(run.plugins) do
+                local p = Plugins.list[name]
+                local ok, v = DUI.SafeReturn(P.GetAddOnMetric, p and p.addon or name, E.RecentAverageTime)
+                if ok and type(v) == "number" then
+                    t.samples, t.frameSum = t.samples + 1, t.frameSum + v
+                    if v > t.peak then t.peak = v end
+                end
+            end
+        end
+        left = left - 1
+        if left <= 0 then finish(run) else C_Timer.After(1, tick) end
+    end
+    C_Timer.After(1, tick)
+    DUI.Print(string.format(L["Timing every plugin for %d seconds. Play as usual."], seconds))
+    return true
+end
+
+DUI.RegisterCommand("plugintime", function(rest)
+    if not PT.Start(rest) then DUI.Print(L["Already timing the plugins."]) end
+end, function() return L["/dui plugintime [seconds] - how long each plugin takes, measured while you play"] end)

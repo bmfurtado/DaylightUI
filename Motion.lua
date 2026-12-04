@@ -123,9 +123,42 @@ local function alphaAnim(g, from, to, dur, delay)
     a:SetSmoothing("OUT")
 end
 
+-- A window's fade is stepped by hand with SetAlpha on the window kit's driver,
+-- never an alpha animation: starting one makes the client walk every frame
+-- under the window at once, about 28 ms on a full bag (a stutter on each open),
+-- where a SetAlpha costs a fraction of a millisecond. Each frame's fade runs
+-- under a stand-in key of its own, so the kit settling the frame's own moves
+-- (a layout) never cuts the fade short.
+local fadeKeys = setmetatable({}, { __mode = "k" })
+local function fadeKey(frame)
+    local k = fadeKeys[frame]
+    if not k then k = {}; fadeKeys[frame] = k end
+    return k
+end
+local function feel() return DUI.Win and DUI.Win.Feel end
+
+-- A window fade in or out still running.
+function Motion.Fading(frame)
+    local k, Feel = fadeKeys[frame], feel()
+    return k ~= nil and Feel ~= nil and Feel.Moving(k)
+end
+
+-- Runs a window fade to its end now (a fade out hides the window).
+function Motion.SettleFade(frame)
+    local k, Feel = fadeKeys[frame], feel()
+    if k and Feel then Feel.Settle(k) end
+end
+
+-- Stops a fade in still stepping, where it is (another fade takes over).
+local function stopSteps(frame)
+    local k, Feel = fadeKeys[frame], feel()
+    if k and Feel then Feel.Cancel(k, "appear") end
+end
+
 -- An alpha fade that holds its end value. One group per region, reused (a new
 -- one per call piled up on lines that fade often). A fade still playing stops.
 function Motion.Fade(region, from, to, dur, delay)
+    stopSteps(region)
     if not Motion.On() then region:SetAlpha(to); return end
     local g = group(region, "fade")
     local a = g.__alpha
@@ -239,12 +272,12 @@ function Motion.Appear(frame, rise)
         end, function() frame:SetAlpha(1) end)
         return
     end
-    local fade = group(frame, "appearFade")
-    if not fade.__built then
-        alphaAnim(fade, 0, 1, Motion.NORMAL)
-        fade.__built = true
+    if Feel then
+        local k = fadeKey(frame)
+        Feel.Cancel(k, "vanish")
+        frame:SetAlpha(0)
+        Feel.Run(k, "appear", 0, 1, Motion.NORMAL, "sine", function(a) frame:SetAlpha(a) end)
     end
-    fade:Play()
     if rise and rise ~= 0 then
         local lift = group(frame, "appearLift")
         if not lift.__built then
@@ -270,10 +303,10 @@ function Motion.Vanish(frame)
     -- Escape is free again the moment the window starts to close.
     if frame.__duiEsc then frame.__duiEsc:Hide() end
     local m = frame.__duiMotion
-    if m and m.appearFade then m.appearFade:Stop() end
     if m and m.appearLift then m.appearLift:Stop() end
+    local Feel = feel()
+    if Feel then Feel.Cancel(fadeKey(frame), "appear") end
     local st = Motion.PickedWindowMotion()
-    local Feel = DUI.Win and DUI.Win.Feel
     if st and Feel then
         local function gone()
             if not frame.__duiVanishing then return end
@@ -289,18 +322,14 @@ function Motion.Vanish(frame)
         end, gone)
         return
     end
-    local g = group(frame, "vanish")
-    if not g.__built then
-        alphaAnim(g, 1, 0, Motion.CLOSE)
-        g:SetScript("OnFinished", function()
-            if not frame.__duiVanishing then return end
-            frame.__duiVanishing = nil
-            frame:Hide()
-            frame:SetAlpha(1)
-        end)
-        g.__built = true
+    local function gone()
+        if not frame.__duiVanishing then return end
+        frame.__duiVanishing = nil
+        frame:Hide()
+        frame:SetAlpha(1)
     end
-    g:Play()
+    if not Feel then return gone() end
+    Feel.Run(fadeKey(frame), "vanish", 1, 0, Motion.CLOSE, "sine", function(a) frame:SetAlpha(a) end, gone)
 end
 
 -- Shown and not on its way out. Toggles should ask this.
@@ -311,9 +340,11 @@ end
 local function cancel(frame)
     if not frame.__duiVanishing then return end
     frame.__duiVanishing = nil
-    local g = frame.__duiMotion and frame.__duiMotion.vanish
-    if g then g:Stop() end
-    if DUI.Win and DUI.Win.Feel then DUI.Win.Feel.Cancel(frame, "pluginMotion") end
+    local Feel = feel()
+    if Feel then
+        Feel.Cancel(fadeKey(frame), "vanish")
+        Feel.Cancel(frame, "pluginMotion")
+    end
     frame:SetAlpha(1)
     if frame.__duiEsc then frame.__duiEsc:Show() end
     if DUI.Pad then DUI.Pad.Returning(frame) end
@@ -367,10 +398,10 @@ function Motion.Window(frame, rise, ownEscape)
         Motion.Appear(self, rise)
     end)
     frame:HookScript("OnHide", function(self)
-        local g = self.__duiMotion and self.__duiMotion.vanish
         if self.__duiVanishing then
             self.__duiVanishing = nil
-            if g then g:Stop() end
+            local Feel = feel()
+            if Feel then Feel.Cancel(fadeKey(self), "vanish") end
             self:SetAlpha(1)
         end
         if esc then esc:Hide() end
@@ -681,14 +712,18 @@ end
 -- A light that runs once across `over` from left to right. `tex` is one of Daylight UI's
 -- textures (an additive band). It fades in and out at the ends, so it needs
 -- no mask. opts: width, dur (0.5), alpha (peak, 1), color {r,g,b}, inset (px
--- kept clear at both ends), key (tween key, default tex), done. Does nothing
--- with motion off.
+-- kept clear at both ends), key (tween key, default tex), done, inside (the
+-- light is cut off at the frame's own edges instead of running past them: for
+-- a frame with no mask or clipping frame to stop it, such as a straight end).
+-- Does nothing with motion off.
 function Motion.Sweep(tex, over, opts)
     opts = opts or {}
     if not Motion.On() then return end
     local inset, peak = opts.inset or 0, opts.alpha or 1
     tex:ClearAllPoints()
     if opts.width then tex:SetWidth(opts.width) end
+    local full = opts.width or tex:GetWidth() or 0
+    if opts.inside then tex:SetTexCoord(0, 1, 0, 1) end
     local c = opts.color
     if c then tex:SetVertexColor(c[1], c[2], c[3]) end
     tex:SetAlpha(0)
@@ -702,11 +737,30 @@ function Motion.Sweep(tex, over, opts)
             return
         end
         tex:ClearAllPoints()
-        tex:SetPoint("CENTER", over, "LEFT", inset + (opts.reverse and 1 - p or p) * (w - 2 * inset), 0)
+        local x = inset + (opts.reverse and 1 - p or p) * (w - 2 * inset)
         local a = p < 0.15 and p / 0.15 or (p > 0.75 and (1 - p) / 0.25 or 1)
+        if opts.inside and full > 0 then
+            -- Only the part of the light over the frame is drawn, the texture
+            -- cropped to match, so it keeps its shape as it leaves an edge.
+            local from = x - full / 2
+            local l, r = math.max(0, from), math.min(w, from + full)
+            if r - l < 1 then
+                tex:SetAlpha(0)
+                return
+            end
+            tex:SetPoint("LEFT", over, "LEFT", l, 0)
+            tex:SetWidth(r - l)
+            tex:SetTexCoord((l - from) / full, (r - from) / full, 0, 1)
+        else
+            tex:SetPoint("CENTER", over, "LEFT", x, 0)
+        end
         tex:SetAlpha(peak * a)
     end, function()
         tex:Hide()
+        if opts.inside and full > 0 then
+            tex:SetWidth(full)
+            tex:SetTexCoord(0, 1, 0, 1)
+        end
         if opts.done then opts.done() end
     end)
 end

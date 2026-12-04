@@ -401,7 +401,16 @@ function DUI.SafeReturn(fn, ...)
 end
 
 -- SafeCall with the report prefixed by label (a plugin's name).
+-- While /dui plugintime measures, DUI.callClock(label, ms) hears how long
+-- each call took; otherwise nothing is timed.
 function DUI.SafeCallAs(label, fn, ...)
+    local clock = DUI.callClock
+    if clock then
+        local t0 = debugprofilestop()
+        local ok, err = xpcall(fn, withStack, ...)
+        clock(label, debugprofilestop() - t0)
+        return report(ok, err, label)
+    end
     local ok, err = xpcall(fn, withStack, ...)
     return report(ok, err, label)
 end
@@ -487,6 +496,19 @@ end
 -- through here, so there's one place to change if the client's rules move.
 function DUI.IsSecret(v)
     return issecretvalue ~= nil and issecretvalue(v) == true
+end
+
+-- A cooldown's start as the game means it. The game counts it in 32-bit
+-- milliseconds since the computer started, so a long cooldown begun before a
+-- restart (a 3-day item) comes back 2^32 ms (~49.7 days) late, and a sweep set
+-- from it reads the whole duration. The real start is then before zero. A start
+-- a little ahead of the clock is real (lag, a cooldown that waits for its buff),
+-- so only one weeks ahead is taken for the wrap.
+DUI.CLOCK_WRAP = 2 ^ 32 / 1000
+function DUI.CooldownStart(start)
+    if type(start) ~= "number" or DUI.IsSecret(start) then return start end
+    if start - GetTime() > DUI.CLOCK_WRAP / 2 then return start - DUI.CLOCK_WRAP end
+    return start
 end
 
 -- Whether t is a table addon code may read. The client locks some of its own
@@ -846,6 +868,9 @@ function DUI.EnableModule(mod)
     mod.db = DUI.DB.Module(mod.name, mod.defaults or {})
     mod.enabled = true
     if mod.options and DUI.Options then DUI.Options.RegisterModule(mod) end
+    -- Plugins' settings held for a while (DaylightUI.API's Override) that waited
+    -- for it go in before it builds anything.
+    if DUI.APIReport and DUI.APIReport.ModuleUp then DUI.SafeCall(DUI.APIReport.ModuleUp, mod.name) end
     if mod.OnEnable then moduleCall(mod, mod.OnEnable, mod, mod.db) end
 end
 
@@ -1066,6 +1091,8 @@ DUI.RegisterEvent("PLAYER_LOGIN", function()
     local missing = DUI.MissingParts(DUI, DUI.CORE_PARTS)
     if #missing > 0 then restartLine("DaylightUI", missing) end
     DUI.loggedIn = true
+    if DUI.APIReport and DUI.APIReport.ModuleUp then DUI.SafeCall(DUI.APIReport.ModuleUp, "general") end
+    if DUI.Plugins then DUI.SafeCall(DUI.Plugins.MoveFormerSpots) end
     -- Each separately, so one failing can't keep the rest from starting.
     for _, mod in DUI.Modules() do DUI.SafeCall(DUI.EnableModule, mod) end
     DUI.Fire("Login")

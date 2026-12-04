@@ -724,6 +724,30 @@ function Widget:GetPoint(i)
     return unpack(p, 1, 5)
 end
 function Widget:GetCenter() if self.__center then return self.__center[1], self.__center[2] end end
+-- A nameplate is a restricted region: the client refuses to say where it is
+-- ("Can't measure restricted regions", seen in game), and the same goes for
+-- any frame anchored to one, however far down the chain. Anchoring to it is
+-- allowed. A test marks the game's plate with stub.RestrictRegion.
+function stub.RestrictRegion(w) w.__restrictedRegion = true end
+local function measureRestricted(w, depth)
+    if rawget(w, "__restrictedRegion") then return true end
+    if depth > 20 then return false end
+    for _, p in ipairs(rawget(w, "__points") or {}) do
+        local rel = p[2]
+        if type(rel) == "table" and measureRestricted(rel, depth + 1) then return true end
+    end
+    return false
+end
+function Widget:IsAnchoringRestricted() return measureRestricted(self, 0) end
+for _, name in ipairs({ "GetCenter", "GetLeft", "GetRight", "GetTop", "GetBottom", "GetRect", "GetScaledRect" }) do
+    local own = rawget(Widget, name)
+    Widget[name] = function(self, ...)
+        if measureRestricted(self, 0) then
+            error("Frame:" .. name .. "(): Action[FrameMeasurement] failed because[Can't measure restricted regions]", 2)
+        end
+        if own then return own(self, ...) end
+    end
+end
 function Widget:SetScale(s) guard(self, "SetScale"); self.__scale = s end
 function Widget:GetScale() return self.__scale end
 -- A frame set to ignore its parent's scale has only its own, as in the client.
@@ -1198,6 +1222,18 @@ function stub.HardwareOnly(what)
     stub.errors[#stub.errors + 1] = "ADDON_ACTION_BLOCKED: " .. what .. " (no hardware event)"
     return false
 end
+
+-- A call only the game's own code may make: refused from addon code even inside a
+-- click, with ADDON_ACTION_FORBIDDEN "UNKNOWN()" and the game's "blocked from an
+-- action only available to the Blizzard UI" box. Seen in game with the guild's
+-- Invite and Promote run from a click on an addon's menu. The game's secure slash
+-- commands (/ginvite, /gpromote...) run inside a secure macro click are allowed.
+-- Returns true when the call may run.
+function stub.SecureOnly(what)
+    if (stub.inSecure or 0) > 0 then return true end
+    stub.errors[#stub.errors + 1] = "ADDON_ACTION_FORBIDDEN: " .. what
+    return false
+end
 -- A button's font objects, one per state. Like the client, each change of
 -- state (the mouse coming onto it or leaving, enabled or disabled) puts that
 -- state's font object back on its label, the object's color with it. The game
@@ -1521,7 +1557,16 @@ local function newAuraContainer(name, parent, template)
     if stub.noAuraContainer then error("Unknown frame type 'AuraContainer'") end
     local c = new("AuraContainer", name, parent, template)
     c.__groups, c.__groupOrder = {}, {}
-    function c:SetUnit(u) self.__unit = u end
+    -- As the game's AuraContainerSharedMixin:SetUnit: a new unit re-reads every
+    -- aura by itself, the same unit does nothing.
+    function c:SetUnit(u)
+        assert(type(u) == "string")
+        if self.__unit ~= u then
+            self.__unit = u
+            self:UpdateAllAuras()
+        end
+    end
+    function c:GetUnit() return self.__unit end
     function c:UpdateAllAuras() self.__refreshes = (self.__refreshes or 0) + 1 end
     -- The game's checks on a group's candidate filters (ValidateCandidateFilters,
     -- Blizzard_CustomAuraContainer.lua): nil or a table, its spell and type lists
@@ -2107,6 +2152,9 @@ function stub.FinishFade(f)
     local owner = stub.feelOwner or rawget(_G, "DaylightUI")   -- DaylightMogul sets stub.feelOwner to its own copy of the window kit
     local Win = owner and owner.Win
     if f and Win and Win.Feel then Win.Feel.Settle(f) end   -- the window kit's moves (Windows/Feel.lua)
+    local M = owner and owner.Motion
+    if f and M and M.SettleFade then M.SettleFade(f) end   -- Motion.Vanish's fade, stepped on the kit's driver
+    -- A copy of the kit that still fades with an animation group.
     local g = f and f.__duiMotion and f.__duiMotion.vanish
     if g and g:IsPlaying() then
         g.__playing = false
@@ -2741,7 +2789,10 @@ function stub.SecureClick(b, button, down)
             local useItem = type(text) == "string" and string.match(text, "^/use%s+(%d+%s+%d+)$")
             if text == "/reload" then ReloadUI()
             elseif useItem then useBagItem(useItem)
-            elseif type(text) == "string" then slashLine(text) end
+            elseif type(text) == "string" then
+                -- A macro runs its lines one after another.
+                for line in string.gmatch(text, "[^\n]+") do slashLine(line) end
+            end
         end
         -- SECURE_ACTIONS.item (SecureTemplates.lua): an item that can be worn and
         -- isn't is equipped by name, whatever else it does; anything else is used.

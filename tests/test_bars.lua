@@ -1704,6 +1704,20 @@ T.test("paint: a plain cooldown is set the game's way, a secret one by its durat
     noBlocked()
 end)
 
+-- The game counts a cooldown's start in 32-bit milliseconds since the computer
+-- started: one begun before a restart comes back 2^32 ms (~49.7 days) late, and
+-- the countdown read the whole "3d" with under two hours left.
+T.test("paint: a long cooldown begun before the computer restarted counts the time left", function()
+    local left = 6540
+    login({ slots = { [1] = { texture = "salt", item = 15846, cooldown = true,
+        cdStart = GetTime() - (259200 - left) + 2 ^ 32 / 1000, cdDuration = 259200 } } })
+    stub.FireEvent("ACTIONBAR_UPDATE_COOLDOWN"); stub.RunTimers()
+    local cd = btn("main", 1).cooldown
+    T.truthy(cd.__cooldown, "set")
+    T.near(cd.__cooldown[1] + cd.__cooldown[2] - GetTime(), left, 1, "ends when the item is ready")
+    noBlocked()
+end)
+
 -- The ready ping. bumps[icon] counts icon pops.
 local function watchPings(DUI)
     local bumps, real = {}, DUI.Motion.Bump
@@ -2159,6 +2173,22 @@ T.test("bars: a flyout dragged onto a bar opens when clicked", function()
     stub.FireEvent("ACTIONBAR_SLOT_CHANGED", 4)
     stub.RunTimers()
     T.falsy(b:HasPopup(), "a spell again: no popup")
+    noBlocked()
+end)
+
+-- Opened on a button, the tray takes that button's strata, so another bar's
+-- buttons on the same layer took its clicks (Greater Blessings over a macro on
+-- the next bar). It stays on the dialog layer, above every bar.
+T.test("bars: a flyout tray stays above every bar once it opens on a button", function()
+    login({ bindings = BINDINGS })
+    local b = btn("main", 4)
+    stub.slots[4] = { texture = "blessings", flyout = 10 }
+    stub.FireEvent("ACTIONBAR_SLOT_CHANGED", 4)
+    stub.RunTimers()
+    b:TogglePopup()
+    T.truthy(b:IsPopupOpen(), "the tray opens on the button")
+    T.eq(b:GetPopup():GetFrameStrata(), "DIALOG", "the tray sits above every bar")
+    b:ClosePopup()
     noBlocked()
 end)
 

@@ -549,6 +549,19 @@ function Options.IsHidden(page, item)
 end
 
 -- An item's displayed label, resolving label functions.
+-- A row's tooltip text, with a line when a plugin holds its setting for now
+-- (DaylightUI.API's Override): changing it there would seem not to stick.
+function Options.Desc(page, item)
+    local desc = Options.Text(item.desc)
+    local R = DUI.APIReport
+    local key = type(item.key) == "string" and item.key or nil
+    local who = page and page.scope and key and R and R.HeldBy and R.HeldBy(page.scope, Options.Key(page, key))
+    if not who then return desc end
+    local line = string.format(L["%s sets this for now. Changing it here takes it back from %s."], who, who)
+    if type(desc) == "string" and desc ~= "" then return desc .. "\n\n" .. line end
+    return line
+end
+
 function Options.Label(item)
     if type(item.label) == "function" then return Options.Text(item.label()) end
     return Options.Text(item.label)
@@ -1845,6 +1858,7 @@ local fadePage = Options.RegisterPage({
     desc = "Every part's fade in one place. Each is the same setting as on that part's own page.",
     resetAll = function() DUI.Fade.ResetAll() end,
     groups = {
+        DUI.Fade.GroupsCard(),
         { label = "Everywhere", items = {
             -- Sets every part to "Only when something changes". Reads on only if all are.
             { type = "toggle", label = "Show everything only when something changes",
@@ -1854,8 +1868,12 @@ local fadePage = Options.RegisterPage({
               default = function() return false end },
             { type = "toggle", key = "fadeIn", label = "Fade in on login",
               desc = "After a login or /reload the UI starts invisible and glides in. Anything set to fade ends faded." },
+            -- Sets every card's own switch below. Reads on only if all are.
             { type = "toggle", key = "fadeOpenWorldOnly", label = "Fade only in the open world",
-              desc = "In dungeons, raids, battlegrounds and arenas, everything set to fade stays shown, as if its fade were Never. It fades again once you're back outside." },
+              desc = "In dungeons, raids, battlegrounds and arenas, everything set to fade stays shown, as if its fade were Never. It fades again once you're back outside. Each card below has its own switch, to keep some parts fading in there.",
+              get = function() return DUI.Fade.AllOpenWorldOnly() end,
+              set = function(v) DUI.Fade.SetAllOpenWorldOnly(v == true) end,
+              default = function() return false end },
             { type = "toggle", key = "fadeOnFlight", since = "2.2.1", label = "Fade everything on a flight path",
               desc = "While a flight master flies you somewhere, the whole UI slowly fades away so you can watch the world go by. Point at a part to see it. It all comes back as you land; the flight timer stays." },
         } },

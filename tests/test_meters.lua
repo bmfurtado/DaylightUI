@@ -1503,6 +1503,119 @@ T.test("meter tip: a spell listed twice under one name (both hands of Whirlwind)
     T.eq(#B.Spells(stub.meter.sources[1], M), 2)
 end)
 
+-- Windfury Totem grants an extra swing, and the game lists those swings under
+-- the totem's own name instead of with the player's other weapon hits.
+local function windfury(spells)
+    local names = { [6603] = "Attack", [8516] = "Windfury Totem", [10610] = "Windfury Totem", [1680] = "Whirlwind" }
+    C_Spell.GetSpellName = function(id) return names[id] end
+    stub.meter.sources = { { name = "Kaladin", classFilename = "WARRIOR", totalAmount = 5000, sourceGUID = "Player-3" } }
+    stub.meter.spells = spells or {
+        { spellID = 1680, totalAmount = 2600, amountPerSecond = 80 },
+        { spellID = 10610, totalAmount = 1400, amountPerSecond = 40, overkillAmount = 1 },
+        { spellID = 6603, totalAmount = 1000, amountPerSecond = 30, overkillAmount = 4 },
+    }
+end
+
+T.test("meter tip: Windfury Totem's extra swings count under Attack", function()
+    login()
+    local M, B, R = stub.infopanel.Meter, stub.infopanel.Breakdown, stub.infopanel.Report
+    windfury()
+    local spells = B.Spells(stub.meter.sources[1], M)
+    T.eq(#spells, 2, "no row of its own")
+    T.eq(spells[1].name, "Whirlwind", "2600 stays above the 2400 of swings")
+    T.eq(spells[2].name, "Attack")
+    T.eq(spells[2].amount, 2400, "the swings and the extra swings together")
+    T.eq(spells[2].rate, 70)
+    T.eq(spells[2].overkill, 5)
+    T.eq(spells[2].id, 6603, "Attack's own spell for the tooltip")
+    T.eq(spells[2].icon, 1000 + 6603, "and its icon, not the totem's")
+    M.Draw()
+    hoverRow(1)
+    local names = {}
+    for _, r in ipairs(tipRows()) do names[#names + 1] = stub.Text(r.name) end
+    T.eq(table.concat(names, ","), "Whirlwind,Attack", "the hover has no Windfury Totem row")
+    for _, l in ipairs(R.Lines(M, 10, M.rows[1].src)) do
+        T.falsy(l:find("Windfury", 1, true), "nor does a report")
+    end
+end)
+
+T.test("meter tip: extra swings with no Attack row beside them still read as Attack", function()
+    login()
+    local M, B = stub.infopanel.Meter, stub.infopanel.Breakdown
+    -- Rank 1 and rank 3 procs in one fight, and every plain swing missed.
+    windfury({
+        { spellID = 1680, totalAmount = 900, amountPerSecond = 30 },
+        { spellID = 8516, totalAmount = 400, amountPerSecond = 10 },
+        { spellID = 10610, totalAmount = 700, amountPerSecond = 20 },
+    })
+    local spells = B.Spells(stub.meter.sources[1], M)
+    T.eq(#spells, 2)
+    T.eq(spells[1].name, "Attack", "1100 of extra swings, above Whirlwind's 900")
+    T.eq(spells[1].amount, 1100)
+    T.eq(spells[1].id, 6603)
+    T.eq(spells[2].name, "Whirlwind")
+end)
+
+T.test("meter tip: Windfury Weapon's hits, one spell a hand, count under Attack too", function()
+    login()
+    local M, B = stub.infopanel.Meter, stub.infopanel.Breakdown
+    local names = { [6603] = "Attack", [439440] = "Windfury Weapon", [439441] = "Windfury Weapon", [17364] = "Stormstrike" }
+    C_Spell.GetSpellName = function(id) return names[id] end
+    stub.meter.sources = { { name = "Rlain", classFilename = "SHAMAN", totalAmount = 4000, sourceGUID = "Player-4" } }
+    stub.meter.spells = {
+        { spellID = 6603, totalAmount = 1500, amountPerSecond = 50 },
+        { spellID = 17364, totalAmount = 1200, amountPerSecond = 40 },
+        { spellID = 439440, totalAmount = 800, amountPerSecond = 26 },
+        { spellID = 439441, totalAmount = 500, amountPerSecond = 16 },
+    }
+    local spells = B.Spells(stub.meter.sources[1], M)
+    T.eq(#spells, 2, "both hands' rows are gone")
+    T.eq(spells[1].name, "Attack")
+    T.eq(spells[1].amount, 2800)
+    T.eq(spells[1].rate, 92)
+    T.eq(spells[1].id, 6603)
+    T.eq(spells[2].name, "Stormstrike")
+end)
+
+T.test("meter tip: an extra-attack proc folds by its own spell, never a namesake that deals damage", function()
+    login()
+    local M, B = stub.infopanel.Meter, stub.infopanel.Breakdown
+    -- Reckoning the talent grants a swing; another spell called Reckoning deals damage of its own.
+    local names = { [6603] = "Attack", [15601] = "Hand of Justice", [20178] = "Reckoning", [1233507] = "Reckoning" }
+    C_Spell.GetSpellName = function(id) return names[id] end
+    stub.meter.sources = { { name = "Dalinar", classFilename = "PALADIN", totalAmount = 4000, sourceGUID = "Player-5" } }
+    stub.meter.spells = {
+        { spellID = 6603, totalAmount = 2000, amountPerSecond = 50 },
+        { spellID = 1233507, totalAmount = 900, amountPerSecond = 30 },
+        { spellID = 20178, totalAmount = 600, amountPerSecond = 20 },
+        { spellID = 15601, totalAmount = 500, amountPerSecond = 10 },
+    }
+    local spells = B.Spells(stub.meter.sources[1], M)
+    T.eq(#spells, 2)
+    T.eq(spells[1].name, "Attack")
+    T.eq(spells[1].amount, 3100, "the talent's and the trinket's swings")
+    T.eq(spells[2].name, "Reckoning", "the spell that hits by itself keeps its row")
+    T.eq(spells[2].amount, 900)
+    T.eq(spells[2].id, 1233507)
+end)
+
+T.test("meter tip: in a fight, where spells are secret, Windfury Totem stays as the game lists it", function()
+    login()
+    local M, B = stub.infopanel.Meter, stub.infopanel.Breakdown
+    windfury()
+    -- Amounts secret, ids still plain: nothing can be added, so nothing is renamed either
+    -- (two rows both called Attack would read worse than the game's own list).
+    for _, s in ipairs(stub.meter.spells) do s.totalAmount = stub.Secret(s.totalAmount) end
+    local live = B.Spells(stub.meter.sources[1], M)
+    T.eq(#live, 3)
+    T.eq(live[2].name, "Windfury Totem")
+    T.eq(live[2].id, 10610)
+    -- Ids secret too, as the game hands them over mid-fight.
+    for _, s in ipairs(stub.meter.spells) do s.spellID = stub.Secret(s.spellID) end
+    T.noerror(function() live = B.Spells(stub.meter.sources[1], M) end)
+    T.eq(#live, 3)
+end)
+
 T.test("meter tip: each spell's bar has its own color, kept fight to fight and never the same as another row", function()
     login()
     local M, B = stub.infopanel.Meter, stub.infopanel.Breakdown
@@ -2564,4 +2677,28 @@ T.test("avoidable damage: with nobody in it, the game's own note says why", func
     M.Draw()
     T.eq(M.empty:GetText(), "No damage taken yet.", "other modes keep their own")
     _G.DAMAGE_METER_AVOIDABLE_DAMAGE_NOT_ACTIVE = was
+end)
+
+-- A pick in a meter's own header menus (its mode, its fight, a summary's sort)
+-- refreshed the whole info panel: the experience bars, minimap, data texts and
+-- tracker too, about 17 ms. Only the meters are laid out again.
+T.test("meters: a mode or fight picked on a meter lays out only the meters", function()
+    local DUI = login()
+    local ns = stub.infopanel
+    local whole, meters = 0, 0
+    local refresh, refreshMeters = ns.Refresh, ns.RefreshMeters
+    ns.Refresh = function(...) whole = whole + 1; return refresh(...) end
+    ns.RefreshMeters = function(...) meters = meters + 1; return refreshMeters(...) end
+    stub.meter.sources = { { name = "Kaladin", classFilename = "WARRIOR", totalAmount = 7 } }
+    stub.meter.total = 28
+    DUI:Set("InfoPanel", "meter.mode", "interrupts"); stub.RunTimers()
+    T.eq(whole, 0, "the panel isn't refreshed whole")
+    T.eq(meters, 1, "the meters are")
+    ns.Meter.Draw()
+    T.eq(stub.Text(mainRows()[1].amount), "7 (25%)", "in the picked mode")
+    DUI:Set("InfoPanel", "meter.session", "overall"); stub.RunTimers()
+    T.eq(whole, 0)
+    DUI:Set("InfoPanel", "meter.enabled", false); stub.RunTimers()
+    T.eq(whole, 1, "any other setting still refreshes it whole")
+    ns.Refresh, ns.RefreshMeters = refresh, refreshMeters
 end)

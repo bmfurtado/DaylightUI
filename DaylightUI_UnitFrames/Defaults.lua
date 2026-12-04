@@ -53,7 +53,7 @@ ns.DEFAULTS = {
     player = { enabled = true, texts = textSlots(), namePos = "bar", nameX = 0, nameY = 0, nameColor = "global", nameCustom = { 1, 1, 1 }, percentColor = "white", percentCustom = { 1, 1, 1 }, nameLimitLen = 0, tabHeight = 16, portraitScale = 1, portraitAt = "frame", portraitIconsStay = false, width = 187, height = 43, showPower = true, powerHeight = 11, powerAt = "inside", powerWidth = 187, powerSlant = true, powerSlantBoth = false, powerSlantUnder = false, powerSlantUnderLeft = false, powerOwnAngle = false, powerLean = 0.21, showName = true, nameOnBar = false, showPercent = true,
                slant = true, bigNumber = true, healthText = "value", percentSign = false, hideFullHealth = false, reverseFill = false, portrait = "class", portraitRing = "class", portraitShape = "round", portraitLook = "socket", portraitRingWidth = "normal", portraitRingLine = true, portraitBox = "square", portraitX = 0, portraitY = 0, portraitShadowFixed = false, portraitDragon = false, portraitDragonColor = "class",
                predictHeals = true, predictAbsorbs = true, showThreat = true,
-               showLevel = false, levelCircle = true, levelPos = "ring", levelX = 0, levelY = 0, showLeader = true, showResting = true, showPvP = true, pvpSize = 1, leaderSize = 1, restSize = 1, showPowerText = false, powerFormat = "value", powerPercentSign = false, hideFullPower = false, powerTextPos = "inner", healthTextPos = "inner", healthTextX = 0, healthTextY = 0, powerTextX = 0, powerTextY = 0, druidMana = true,
+               showLevel = false, levelCircle = true, levelPos = "ring", levelX = 0, levelY = 0, showLeader = true, showResting = true, showPvP = true, pvpSize = 1, leaderSize = 1, restSize = 1, restPos = "home", restX = 0, restY = 0, showPowerText = false, powerFormat = "value", powerPercentSign = false, hideFullPower = false, powerTextPos = "inner", healthTextPos = "inner", healthTextX = 0, healthTextY = 0, powerTextX = 0, powerTextY = 0, druidMana = true,
                costPreview = true, costColor = { 0, 0, 0 }, costAlpha = 0.45, regenSweep = "off", regenTicks = false, fade = DaylightUI.Fade.Defaults({ fullHealth = false, fullMana = false, target = true }) },
     target = { enabled = true, texts = textSlots(), namePos = "bar", nameX = 0, nameY = 0, nameColor = "global", nameCustom = { 1, 1, 1 }, percentColor = "white", percentCustom = { 1, 1, 1 }, nameLimitLen = 0, tabHeight = 16, portraitScale = 1, portraitAt = "frame", portraitIconsStay = false, markerSize = 16, width = 187, height = 43, showPower = true, powerHeight = 11, powerAt = "inside", powerWidth = 187, powerSlant = true, powerSlantBoth = false, powerSlantUnder = false, powerSlantUnderLeft = false, powerOwnAngle = false, powerLean = 0.21, showName = true, nameOnBar = false, showPercent = true,
                showMarker = true, showClassification = true, crestCircle = true, eliteOutline = true, slant = true, bigNumber = true, healthText = "percent", percentSign = false, hideFullHealth = false, reverseFill = false,
@@ -533,6 +533,16 @@ do
     end
 end
 
+-- Your pet's target: set up like the target of target, off by default.
+do
+    ns.DEFAULTS.pettarget = deep(ns.DEFAULTS.targettarget)
+    ns.DEFAULTS.pettarget.enabled = false
+    ns.DEFAULTS.pettargetText = deep(ns.DEFAULTS.targettargetText)
+    for _, list in ipairs({ ns.MEDIA_FRAMES, ns.LOOK_FRAMES }) do
+        list[#list + 1] = "pettarget"
+    end
+end
+
 -- Each party member's target (PartyTargets.lua): set up like the target of
 -- target, off by default, beside its member (spot right|left|below|above,
 -- past a party pet on the same side).
@@ -567,7 +577,7 @@ end
 -- has always sat low, under the other frames.
 ns.STRATA = { "BACKGROUND", "LOW", "MEDIUM", "HIGH", "DIALOG" }
 ns.STRATA_LABELS = { BACKGROUND = "Background", LOW = "Low", MEDIUM = "Medium", HIGH = "High", DIALOG = "Dialogue" }
-ns.STRATA_FRAMES = { "player", "target", "targettarget", "pet", "focus", "focustarget", "party", "partyTarget", "raid", "arena",
+ns.STRATA_FRAMES = { "player", "target", "targettarget", "pet", "pettarget", "focus", "focustarget", "party", "partyTarget", "raid", "arena",
                      "personal", "playerCastbar", "targetCastbar", "focusCastbar", "swing" }
 for _, k in ipairs(ns.STRATA_FRAMES) do
     ns.DEFAULTS[k].strata = k == "personal" and "LOW" or "MEDIUM"
@@ -582,7 +592,7 @@ ns.DEFAULTS.targetCastbar.strata, ns.DEFAULTS.focusCastbar.strata = "FRAME", "FR
 -- Bar animation (the core's BarFx.lua) per bar, set on each page: a frame's
 -- health and power, each cast bar, the swing timers. Off here; a new setup
 -- starts them in Flow (BarFx.HOMES), raid tiles and nameplates aside.
-ns.BARFX_FRAMES = { "player", "target", "focus", "pet", "targettarget", "focustarget", "party", "partyPet", "partyTarget",
+ns.BARFX_FRAMES = { "player", "target", "focus", "pet", "targettarget", "focustarget", "pettarget", "party", "partyPet", "partyTarget",
                     "raid", "raid20", "raid40", "arena", "personal" }
 for _, k in ipairs(ns.BARFX_FRAMES) do
     ns.DEFAULTS[k].barFx = { health = DaylightUI.BarFx.Defaults(), power = DaylightUI.BarFx.Defaults() }

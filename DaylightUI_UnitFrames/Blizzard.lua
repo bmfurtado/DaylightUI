@@ -340,17 +340,24 @@ end
 
 -- Turning a DaylightUI frame off later does not bring Blizzard's back until
 -- the next reload.
+-- A plugin drawing that frame its own way (DaylightUI.API's StandIn) keeps the
+-- game's hidden too, while Daylight UI's is off for it.
+local function stoodIn(what)
+    local R = DUI.APIReport
+    return R ~= nil and R.StoodIn ~= nil and R.StoodIn(what)
+end
+
 function Blizzard.Apply(db)
     for unit, name in pairs(UNIT_FRAMES) do
-        if db[unit].enabled then
+        if db[unit].enabled or stoodIn(unit) then
             Blizzard.Hide(name)
             if unit == "player" then
                 for _, bar in ipairs(ALT_POWER_BARS) do unregister(_G[bar]) end
             end
         end
     end
-    if db.party.enabled then Blizzard.Hide("PartyFrame") end
-    if db.raid.enabled then
+    if db.party.enabled or stoodIn("party") then Blizzard.Hide("PartyFrame") end
+    if db.raid.enabled or stoodIn("raid") then
         Blizzard.Hide("CompactRaidFrameContainer")
         Blizzard.Hide("CompactRaidFrameManager")
     end
@@ -358,7 +365,7 @@ function Blizzard.Apply(db)
     -- on first use, so Arena.lua asks again when a carrier turns up.
     if db.arena.enabled then Blizzard.HideArena() end
     if db.combo.enabled then Blizzard.HideCastBar("ComboFrame") end
-    if db.playerCastbar.enabled then
+    if db.playerCastbar.enabled or stoodIn("playerCastbar") then
         Blizzard.HideCastBar("PlayerCastingBarFrame")
         Blizzard.HideCastBar("PetCastingBarFrame")
         -- The profession window borrows this one in place of the player cast bar
@@ -366,8 +373,14 @@ function Blizzard.Apply(db)
         -- so it would be a second bar beside Daylight UI's own.
         Blizzard.HideCastBar("OverlayPlayerCastingBarFrame")
     end
+    -- A plugin drawing the target's cast bar while the game's target frame
+    -- is the player's: that frame stays, its cast bar doesn't.
+    if stoodIn("targetCastbar") and type(_G.TargetFrame) == "table" then
+        local bar = rawget(_G.TargetFrame, "spellbar")
+        if type(bar) == "table" then Blizzard.HideCastBar(bar) end
+    end
     -- The game's own swing timers (shown when its option is on).
-    if db.swing.enabled and ns.swing then
+    if (db.swing.enabled or stoodIn("swing")) and ns.swing then
         for _, name in ipairs(SWING_FRAMES) do Blizzard.HideCastBar(name) end
     end
 end

@@ -58,6 +58,7 @@ local main = { buttons = {}, picked = 1, scroll = 0, scrollKey = "chatTabScroll"
 local side = { buttons = {}, scroll = 0, scrollKey = "chatSideTabScroll" }
 local panes = { main, side }
 Box.main, Box.side = main, side
+local tabsHidden = false -- a plugin draws its own tabs (Box.HideTabs)
 local foot -- footer where you type (main panel)
 local log = {}         -- every line kept, oldest first: { text, r, g, b, kind }
 local labels = {} -- the box's tabs, for Feel's pulse (tab -> tab)
@@ -195,7 +196,18 @@ local function shape(text, event)
 end
 
 -- Does this tab show this line? By kind, or as an answer to a query made from it.
+-- The spam note counts only the hidden lines this tab would have shown, so a
+-- tab that shows none of them (Guild) never gets it.
+local function noteCount(tab, e)
+    local n = 0
+    for kind, c in pairs(e.counts) do
+        if ns.Kinds.Shows(tab, kind) then n = n + c end
+    end
+    return n
+end
+
 local function belongs(tab, e)
+    if e.counts then return noteCount(tab, e) > 0 end
     return e[5] == "*" or e.here == tab or ns.Kinds.Shows(tab, e[5])
 end
 
@@ -214,8 +226,17 @@ end
 
 -- Adds a line to the list, flagging alerts and the spam note in its extra data
 -- (the redraw puts a glow behind alerts, Box.Glows).
+local noteText
 local function show(P, e)
-    if P.frame and Box.On() then P.frame:AddMessage(e[1], e[2], e[3], e[4], e.alert and "alert" or (e.note and "note") or nil) end
+    if not (P.frame and Box.On()) then return end
+    local text = e[1]
+    if e.counts then
+        local i = pickedOf(P)
+        local tab = i and Box.Tabs()[i]
+        if not tab then return end
+        text = noteText(noteCount(tab, e))
+    end
+    P.frame:AddMessage(text, e[2], e[3], e[4], e.alert and "alert" or (e.note and "note") or nil)
 end
 
 -- Adds a line to the log and to each panel's selected tab if it shows the kind.
@@ -246,6 +267,7 @@ end
 Box.SPAM_KEEP = 100
 Box.NOTE_GAP = 1 -- seconds; the note is redrawn at most this often (busy Trade)
 local spamLog = {}
+local spamKinds = {}   -- kind -> hidden lines of it, for the note
 Box.spam = 0
 local note -- the note's entry in the log
 local lastNote, noteDue = -math.huge, false
@@ -263,7 +285,7 @@ local function dropNote()
     end
 end
 
-local function noteText(n)
+function noteText(n)
     local L = DUI.L
     local words = n == 1 and L["1 spam line hidden"] or string.format(L["%d spam lines hidden"], n)
     return DUI.Win.Parts.Hex(Style.INK.LABEL) .. words .. " · |r"
@@ -276,7 +298,9 @@ local function putNote()
     if Box.spam == 0 then return end
     lastNote = GetTime()
     dropNote()
-    note = { noteText(Box.spam), nil, nil, nil, "*", note = true }
+    local counts = {}
+    for k, c in pairs(spamKinds) do counts[k] = c end
+    note = { noteText(Box.spam), nil, nil, nil, "*", note = true, counts = counts }
     Box.Push(note)
 end
 
@@ -284,6 +308,8 @@ function Box.Spammed(e)
     spamLog[#spamLog + 1] = e
     if #spamLog > Box.SPAM_KEEP then table.remove(spamLog, 1) end
     Box.spam = Box.spam + 1
+    local kind = e[5] or "channel"
+    spamKinds[kind] = (spamKinds[kind] or 0) + 1
     -- A burst of ads is counted at once, but the note is redrawn at most once per
     -- NOTE_GAP, since each redraw removes the old note from the whole list.
     if noteDue then return end
@@ -296,7 +322,7 @@ end
 function Box.ShowSpam()
     dropNote()
     local list = spamLog
-    spamLog, Box.spam = {}, 0
+    spamLog, Box.spam, spamKinds = {}, 0, {}
     local dim = Style.INK.OFF
     for _, e in ipairs(list) do Box.Push({ e[1], dim[1], dim[2], dim[3], e[5] }) end
 end
@@ -391,6 +417,15 @@ function Box.OthersCraft(text, guid)
         end
     end
     return othersCraft and string.find(text, othersCraft) ~= nil or false
+end
+
+-- The game's default chat settings send crafting to the combat log window too,
+-- and the combat log tab shows that window as it is, so in a city it filled with
+-- everyone's crafting. A message filter (it only answers, nothing is written on
+-- the window) keeps it to yours there, as the box does.
+function Box.LogCraft(cf, _, text, ...)
+    if not Box.On() or cf == nil or cf ~= _G.COMBATLOG then return false end
+    return Box.OthersCraft(text, (select(11, ...)))
 end
 
 -- A kept line, with its chat type id so a changed chat color can repaint it
@@ -631,6 +666,7 @@ local function dot(b, on)
     end
     if on and M.On() then M.Pop(b.dot) end
     if relay then Box.LayoutTabs(b.pane) end
+    DUI.Fire("ChatTabsChanged")
 end
 
 function Box.Alert(b, on)
@@ -848,6 +884,7 @@ function Box.Pick(i, animate)
     end
     Box.Reveal(i)
     Box.SyncCombat()
+    DUI.Fire("ChatTabsChanged")
     local frame = P.frame
     if not frame then return end
     local tab = tabs[i]
@@ -1111,9 +1148,21 @@ local function layoutTabs(P)
 end
 
 function Box.LayoutTabs(P)
-    if P then layoutTabs(P) return end
-    for _, each in ipairs(panes) do layoutTabs(each) end
+    if P then layoutTabs(P) else for _, each in ipairs(panes) do layoutTabs(each) end end
+    DUI.Fire("ChatTabsChanged")
 end
+
+-- A plugin draws the tabs its own way (DaylightUI.API's HideChatTabs): the
+-- tabs leave the row, the strip keeps its room for the plugin's to sit in,
+-- and the header icons stay. The chat itself keeps working underneath.
+function Box.HideTabs(on)
+    tabsHidden = on == true
+    for _, P in ipairs(panes) do
+        if P.rail then P.rail:SetShown(not tabsHidden) end
+        if P.strip then P.strip:EnableMouse(not tabsHidden) end
+    end
+end
+function Box.TabsHidden() return tabsHidden end
 
 -- ---------------------------------------------------------------------
 -- The message list
@@ -1262,6 +1311,7 @@ local function buildPane(P, holder, panel, name)
     P.row:SetFrameStrata("LOW")
     Box.BuildActions(P)
     buildStrip(P)
+    if tabsHidden then Box.HideTabs(true) end
 end
 
 local function build(holder)

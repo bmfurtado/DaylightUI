@@ -5,6 +5,7 @@ local stub = require("stub")
 -- settings and message filters.
 
 local filters, callbacks, active
+local allFilters = {}
 
 -- What a window is signed up for, like the game's General tab. Every window takes
 -- channel lines; which channels it keeps is its channel list.
@@ -147,11 +148,16 @@ local function login(before, style, infopanel)
         _G.GetCVar = function(k) return stub.cvars[k] end
         _G.SetCVar = function(k, v) stub.cvars[k] = v end
         filters, callbacks = {}, {}
+        allFilters = {}
         active = { true, true, true }
         _G.FCF_IsChatWindowIndexActive = function(id) return active[id] == true end
         _G.COMBATLOG = nil
         _G.ChatFrameUtil = {
-            AddMessageEventFilter = function(e, fn) filters[e] = fn end,
+            AddMessageEventFilter = function(e, fn)
+                filters[e] = fn
+                allFilters[e] = allFilters[e] or {}
+                table.insert(allFilters[e], fn)
+            end,
             RemoveMessageEventFilter = function(e) filters[e] = nil end,
         }
         _G.EventRegistry = { RegisterCallback = function(_, e, fn, owner) callbacks[e] = function(...) fn(owner, ...) end end }
@@ -2842,6 +2848,27 @@ T.test("chat daylight: a loot line finds its tab by its event, whatever type num
     T.isnil(Kinds.Heard(ChatFrame1), "used once")
 end)
 
+-- The game adds a battleground line with its type number only, no event
+-- (ChatFrameOverrides' BG_SYSTEM_ branch); in a match its text can be secret.
+T.test("chat daylight: battleground lines reach the General tab, plain and locked", function()
+    local Box, box = daylight(function()
+        _G.ChatTypeInfo.BG_SYSTEM_ALLIANCE = { id = 20, r = 0, g = 0.68, b = 0.94 }
+        _G.ChatTypeInfo.BG_SYSTEM_HORDE = { id = 21, r = 1, g = 0, b = 0 }
+        _G.ChatTypeInfo.BG_SYSTEM_NEUTRAL = { id = 22, r = 1, g = 0.47, b = 0.04 }
+    end)
+    local Kinds = stub.chatModule.Kinds
+    local function bg(event, text, id)
+        Kinds.Filter(ChatFrame1, event, text)
+        ChatFrame1:AddMessage(text, 1, 1, 1, id)
+    end
+    bg("CHAT_MSG_BG_SYSTEM_ALLIANCE", "The Alliance has taken the Stables!", 20)
+    bg("CHAT_MSG_BG_SYSTEM_NEUTRAL", "The battle for Arathi Basin has begun!", 22)
+    bg("CHAT_MSG_BG_SYSTEM_HORDE", stub.Secret("The Horde has taken the Farm!"), 21)
+    Box.Pick(1)
+    T.eq(box:GetNumMessages(), 3, "all three in General")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 -- The game's default chat settings send experience from kills only to the
 -- combat log window, which the box never reads: the box takes those lines from
 -- the event itself, once, and only while no window it reads carries them.
@@ -2974,6 +3001,33 @@ T.test("chat daylight: Tradeskills on shows your crafting, never everyone else's
     T.falsy(texts:find("Linen Bandage", 1, true), "another player's, by the game's words: " .. texts)
     T.falsy(texts:find("Copper Bracers", 1, true), "nor through a game window: " .. texts)
     T.truthy(texts:find("You create Silk Bandage.", 1, true), "your own still shows: " .. texts)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The game's default settings send crafting to the combat log window, so in a
+-- city its tab filled with every nearby player's "X creates Y" (a player's report).
+T.test("chat daylight: the combat log tab drops other players' crafting, keeps yours", function()
+    daylight(function()
+        _G.ChatTypeInfo.TRADESKILLS = { id = 30, r = 1, g = 1, b = 1 }
+        _G.COMBATLOG = ChatFrame2
+        _G.TRADESKILL_LOG_THIRDPERSON = "%s creates %s."
+    end)
+    local run = allFilters.CHAT_MSG_TRADESKILLS or {}
+    T.truthy(#run > 0, "a filter on crafting lines")
+    local function hidden(cf, text, guid)
+        for _, fn in ipairs(run) do
+            if fn(cf, "CHAT_MSG_TRADESKILLS", text, "", "", "", "", "", 0, 0, "", 0, 0, guid or "") then return true end
+        end
+        return false
+    end
+    T.truthy(hidden(ChatFrame2, "Xara Dawnspire creates Heavy Silk Bandage.", "Player-1-00000099"),
+        "another player's, by GUID")
+    T.truthy(hidden(ChatFrame2, "Somebody creates Hot Lion Chops."), "another player's, by the game's words")
+    T.falsy(hidden(ChatFrame2, "You create Silk Bandage.", UnitGUID("player")), "your own stays")
+    T.falsy(hidden(ChatFrame1, "Somebody creates Hot Lion Chops."), "a game window the box reads is left to the box")
+    DaylightUI:Set("Chat", "style", "classic")
+    stub.RunTimers()
+    T.falsy(hidden(ChatFrame2, "Somebody creates Hot Lion Chops."), "the Classic style keeps the game's own log")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -3628,6 +3682,36 @@ local function channelLine(cf, text, sender, lineId, base)
     args[9], args[11] = base or "Trade", lineId
     cf:AddMessage(text, 1, 0.75, 0.75, 5, nil, nil, "CHAT_MSG_CHANNEL", args)
 end
+
+-- A Guild tab never shows Trade or General, so a note about spam hidden there
+-- read as if guild chat itself was being hidden (a player's report).
+T.test("chat daylight: the spam note shows only on tabs that carry the hidden lines, counting theirs", function()
+    local Box, box = daylight()
+    DaylightUI:Set("Chat", "tabs", {
+        { name = "General", all = true },
+        { name = "Guild", kinds = { guild = true, officer = true } },
+        { name = "Trade", kinds = { trade = true } },
+    })
+    stub.RunTimers()
+    Box.Pick(2)
+    said(ChatFrame1, "anyone for ubrs", "CHAT_MSG_GUILD", 1)
+    channelLine(ChatFrame1, "WTS Bloodfang Hood 40g", "Brann", 2)
+    channelLine(ChatFrame1, "WTS Bloodfang Hood 40g", "Brann", 3)
+    channelLine(ChatFrame1, "LFG deadmines", "Cora", 4, "General")
+    channelLine(ChatFrame1, "LFG deadmines", "Cora", 5, "General")
+    stub.Advance(Box.NOTE_GAP + 0.1)
+    stub.RunTimers()
+    local texts = table.concat(boxTexts(box), "|")
+    T.falsy(texts:find("spam line", 1, true), "no spam note on the Guild tab: " .. texts)
+    T.truthy(texts:find("anyone for ubrs", 1, true), "the guild line shows")
+    Box.Pick(3)
+    texts = table.concat(boxTexts(box), "|")
+    T.truthy(texts:find("1 spam line hidden", 1, true), "Trade counts only its own: " .. texts)
+    Box.Pick(1)
+    texts = table.concat(boxTexts(box), "|")
+    T.truthy(texts:find("2 spam lines hidden", 1, true), "everything counts both: " .. texts)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
 
 T.test("chat daylight: spam in public channels hidden (repeats, adverts) under one note; guild never", function()
     local _, box = daylight()
