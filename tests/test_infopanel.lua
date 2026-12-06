@@ -2497,14 +2497,10 @@ T.test("info panel: faded out, the minimap's quest areas go with it and come bac
     stub.Advance(3)
     settle()
     T.near(Minimap:GetAlpha(), 0.3, 0.01, "part faded")
-    -- They can't fade with it (they ignore its alpha): at full strength over a map
-    -- mostly faded they look like they float (a player's screenshot), so they go.
-    T.falsy(areasShow(), "faded below half: the outlines go")
-    DaylightUI:Set("InfoPanel", "fade.alpha", 0.7)
-    stub.Advance(3)
-    settle()
-    T.near(Minimap:GetAlpha(), 0.7, 0.01, "faded a little")
-    T.truthy(areasShow(), "more than half there: they stay")
+    -- The see-through mask erases the map's own picture with the areas: part
+    -- faded it left a gray box with only the pins on it (a player's screenshot).
+    T.truthy(Minimap.__mask ~= Map.ERASE, "part faded: the map still draws, under its own mask")
+    T.truthy(areasShow(), "and the quest areas with it")
     -- The AFK screen and the NPC scene take the map away: the areas too.
     DaylightUI:Set("InfoPanel", "fade.mode", "never")
     stub.Advance(3)
@@ -2773,6 +2769,24 @@ T.test("info panel: addon minimap buttons go in a drawer in the map's corner", f
     D.Close(true)
     DaylightUI:Set("InfoPanel", "map.drawer", false)
     T.truthy(not D.glyph:IsShown(), "option off: no corner button")
+end)
+
+T.test("info panel: the open drawer's buttons sit over the clock after the map is raised", function()
+    login()
+    local D, Map = stub.infopanel.Drawer, stub.infopanel.Minimap
+    local btn = CreateFrame("Button", "LibDBIcon10_OverClock", Minimap)
+    btn.icon = btn:CreateTexture(nil, "ARTWORK")
+    D.Collect()
+    -- The game's map cluster is a toplevel frame: a click on it raises the map
+    -- and everything on it, the clock too, past the drawer's build-time levels.
+    Minimap:SetFrameLevel(Minimap:GetFrameLevel() + 60)
+    Map.clock:SetFrameLevel(Minimap:GetFrameLevel() + Map.TEXT_LIFT)
+    D.Toggle()
+    settleDrawer(D)
+    T.eq(D.strip:GetFrameStrata(), Map.clock:GetFrameStrata(), "same strata as the clock")
+    T.truthy(btn:GetFrameLevel() > Map.clock:GetFrameLevel(), "the addon's button is over the clock")
+    T.truthy(D.CellOf(btn):GetFrameLevel() > Map.clock:GetFrameLevel(), "and its square")
+    D.Close(true)
 end)
 
 T.test("info panel: an addon's button made late goes in the drawer without opening it", function()

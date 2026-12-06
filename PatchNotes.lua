@@ -12,6 +12,48 @@ local _, DUI = ...
 
 DUI.PatchNotes = {
     { version = "Unreleased" },
+    { version = "2.6.4", date = "2026-12-06", summary = "Crisp angled bar ends, Slosh as liquid in glass, and a big batch of fixes.", changed = {
+        { "Bar animations", "Slosh is now liquid in glass: hits and heals send a wave along the bar, with bubbles and foam" },
+        { "Quality of Life", "A battleground capture's line now fills up in the taker's color instead of draining away" },
+    }, fixed = {
+        { "General", "The angled end of health, power, cast and other bars is a crisp line instead of a blurry haze" },
+        { "Quality of Life", "Shift-clicking a battleground capture really tells your team its time left now, and its tooltip counts down while you hover it" },
+        { "Quality of Life", "The flight timer no longer counts from a time saved over an older, longer route" },
+        { "Quality of Life", "Quest item sparkles no longer turn your character's outline back off after you set it yourself" },
+        { "Unit frames", "The Personal Display set to \"Only when something changes\" now comes up when you spend mana and stays while it refills" },
+        { "Unit frames", "The party and raid dispel icon no longer shows debuffs nobody can dispel, like the bonus XP one" },
+        { "Cooldown Manager", "A Seals bar no longer calls every seal \"Seal of the Crusader\"" },
+        { "Cooldown Manager", "Ready and usable sounds no longer ring as a loading screen ends" },
+        { "Professions", "The profession window and bags no longer stutter while you craft, or while other addons load item data" },
+        { "Auction House", "A stack's Auction price now agrees with its Vendor price: the whole stack, and one item while you hold Shift" },
+        { "Bags", "Turning off \"Clean Up skips this bag\" or \"Sell junk skips this bag\" now works on the first click" },
+        { "Guild", "Switching communities in the guild window during a boss fight no longer causes an error" },
+        { "Chat", "Clicking a community invite in Daylight UI's chat opens it, instead of asking you to switch chat styles" },
+        { "Info Panel", "With the minimap's addon drawer open, the icons above the clock take your clicks instead of the clock" },
+        { "Tooltips", "With Questie, a mob's tooltip no longer shows another objective of the same quest (Black Wyrmkin showing Black Drake)" },
+        { "Skins", "Attune's quest chains keep their step boxes with Window Skins on" },
+        { "Loot rolls", "In a raid, the little marks showing who has picked sit in neat rows of ten instead of a smudge" },
+    } },
+    { version = "2.6.3", date = "2026-12-05", summary = "Distances in meters, loot roll cards that show who picked what, and lots of fixes.", new = {
+        { "Plugins", "Plugins can draw your damage and threat meters their own way and use your click-casting and aura lists" },
+        { "Mailbox", "Hold Shift over Collect all to collect only the gold from sold auctions" },
+        { "General", "Show distances in meters instead of yards (General > Appearance)" },
+        { "Swing timer", "A queued Cleave turns the swing timer green, so you can tell it from Heroic Strike (Unit Frames > Swing Timer)" },
+    }, changed = {
+        { "Loot rolls", "Loot roll cards are smaller, show who picked Need, Greed or Pass with their rolls, and no longer jump around" },
+    }, fixed = {
+        { "Quality of Life", "Shift-clicking a battleground capture now tells your team its time left" },
+        { "Quality of Life", "The battleground countdown's last burst plays out in full, and the faction logo no longer pops in after it" },
+        { "Tooltips", "A long \"Requires\" line, like Hamstring's stances, now looks like the other short facts" },
+        { "Controller", "Searching or switching tabs in the options no longer leaves the D-pad stuck on a hidden row" },
+        { "Proc Alerts", "Overpower lights up every time your attack is dodged, in any stance, and never for other players' dodges" },
+        { "Character", "In a battleground the character window shows your last known stats instead of \"--\", and the PvP page no longer shows a rank your level can't reach" },
+        { "Buffs", "Aspect of the Cheetah no longer shows as missing while you're mounted" },
+        { "Cooldown Manager", "A buff or debuff set to show only in some forms, like Rake in Cat Form, now hides in the others" },
+        { "Action bars", "Switching talent sets no longer fills your empty buttons with the other set's spells" },
+        { "Guild", "Invite to guild no longer gets a \"macro script has been blocked\" box" },
+        { "General", "Little touches: no gray box on a half-faded minimap, no gap in the cast timer (\"2 .4\"), the quest list clear of the world map's close button, a tidier \"Request to Join Group\" button, profession tabs that light up only when they switch, and a truer damage numbers preview" },
+    } },
     { version = "2.6.2", date = "2026-12-04", summary = "Fade groups, a Pet Target frame, XP orbs that burst from your kill, and lots of fixes.", new = {
         { "Fade", "Fade groups: bars in one group fade out and come back together (General > Fade)" },
         { "Fade", "Fade only in the open world can be set for each part on its own (General > Fade)" },

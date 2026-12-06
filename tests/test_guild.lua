@@ -618,26 +618,46 @@ T.test("clubs: right-click the guild's card: the game's menu, its show rules and
     T.eq(#GW.Calls("AddonLoad"), 0)
     clean()
 
-    -- Invite: the name box, then the game's /ginvite from the secure Accept
-    -- (the client refuses C_GuildInfo.Invite from addon code, even in a click).
     -- Leave guild: asks first, then the game's /gquit.
     ns = load(clubsSpec())
     open(ns)
     local W = DaylightUI.Widgets
     m = rightClick(ns.Clubs.Line("guild"))
-    m.pick("invite")
-    T.truthy(W.Asking() and W.Asking().input, "a name box")
-    _G.DaylightUIAsk.input:SetText("Mirelle")
-    stub.ClickReload()
-    T.eq(#GW.Calls("GuildInvite"), 1)
-    T.eq(GW.Calls("GuildInvite")[1][1], "Mirelle")
-    T.falsy(W.Asking(), "answered")
     m.pick("leave")
     T.truthy(W.Asking(), "asks first")
     T.eq(#GW.Calls("GuildLeave"), 0)
     stub.ClickReload()
     T.eq(#GW.Calls("GuildLeave"), 1)
     clean()
+
+    -- Invite: the client refuses C_GuildInfo.Invite from addon code and from any
+    -- macro, the game's own /ginvite too. So the row hands over: the game's
+    -- window opens on the guild and its own Invite button opens its name box.
+    ns = load(clubsSpec())
+    open(ns)
+    m = rightClick(ns.Clubs.Line("guild"))
+    local row = onScreen(CreateFrame("Button", nil, UIParent))
+    m.opts.over(row, "invite")
+    row:GetScript("OnEnter")(row)
+    T.truthy(_G.DaylightUIGuildHand:IsShown(), "invite: hand-over on its row")
+    stub.SecureClick(_G.DaylightUIGuildHand, "LeftButton")
+    T.eq(#GW.Calls("GameInviteBox"), 1, "the game's own name box")
+    T.eq(GW.Calls("GameInviteBox")[1][1], "game")
+    GW.AcceptInvite("Mirelle")
+    T.eq(#GW.Calls("GuildInvite"), 1)
+    T.eq(GW.Calls("GuildInvite")[1][1], "Mirelle")
+    T.eq(#GW.Calls("AddonLoad"), 0)
+    clean()
+    -- The old way, a secure /ginvite macro button, gets the game's "A macro
+    -- script has been blocked" box.
+    local mac = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+    mac:SetAttribute("useOnKeyDown", false)
+    mac:SetAttribute("type", "macro")
+    mac:SetAttribute("macrotext", "/ginvite Kaelen")
+    stub.SecureClick(mac, "LeftButton")
+    T.eq(#GW.Calls("GuildInvite"), 1, "refused")
+    T.eq(stub.errors[1], "MACRO_ACTION_FORBIDDEN: C_GuildInfo.Invite()")
+    stub.errors = {}
 end)
 
 T.test("clubs: Join or create opens the game's dialog through the game's own command", function()
@@ -864,30 +884,6 @@ T.test("roster: until the client has the members it says it's loading, and asks 
     clean()
 end)
 
-T.test("roster: the invite box offers online names outside the guild, as the game's does", function()
-    local ns = load()
-    open(ns)
-    _G.Enum.AutoCompleteEntryFlag = { InGuild = 4, Bnet = 8, Online = 16 }
-    local asked
-    _G.C_AutoComplete = { GetAutoCompleteResults = function(text, n, cursor, full, include, exclude)
-        asked = { text, include, exclude }
-        return { { name = "Kaelen" }, { name = "Kaelith" } }
-    end }
-    ns.Menus.Invite()
-    local box = _G.DaylightUIAsk.input
-    box:SetText("Kae")
-    box:GetScript("OnTextChanged")(box, true)
-    T.eq(asked[1], "Kae")
-    T.eq(asked[2], 16, "online only")
-    T.eq(asked[3], 4 + 8, "not already in a guild, not Battle.net")
-    local list = ns.Menus.InviteNames("Kae")
-    T.eq(list[1].insert, "Kaelen")
-    T.eq(list[2].label, "Kaelith")
-    _G.C_AutoComplete, _G.Enum.AutoCompleteEntryFlag = nil, nil
-    DaylightUI.Widgets.CloseAsk()
-    clean()
-end)
-
 T.test("roster: a member of the other faction gets the game's faction mark and its tooltip lines", function()
     local members = GW.Members()
     members[4].faction = 0
@@ -964,10 +960,16 @@ T.test("roster: Invite to guild is off with the game's reason when full or not a
     local inv = foot.buttons[1]
     T.eq(plain(inv.text:GetText()), "Invite to guild")
     T.falsy(inv.spec.off)
-    inv:Click()
-    _G.DaylightUIAsk.input:SetText("Mirelle")
-    stub.ClickReload()
+    handOver(inv)
+    T.eq(GW.Calls("GameInviteBox")[1][1], "game", "the game's own name box")
+    GW.AcceptInvite("Mirelle")
     T.eq(GW.Calls("GuildInvite")[1][1], "Mirelle")
+    -- The + beside the search box does the same.
+    ns = load(showOffline())
+    open(ns)
+    handOver(ns.Roster.page.add)
+    GW.AcceptInvite("Kaelen")
+    T.eq(GW.Calls("GuildInvite")[1][1], "Kaelen")
     -- Full: 12 of 12.
     ns = load(showOffline({ capacity = 12 }))
     open(ns)
@@ -1206,6 +1208,35 @@ T.test("card: Remove is off unless you may remove and they rank below you; it as
     open(ns)
     f = pick(ns, "Garrett")
     T.truthy(f.remove.off)
+    clean()
+end)
+
+T.test("card: a long invite word gets its own row instead of spilling out of the button", function()
+    local real, word = _G.GetDisplayedInviteType, _G.REQUEST_INVITE
+    _G.REQUEST_INVITE = "Request to Join Group"   -- the game's English string
+    local kind = "INVITE"
+    _G.GetDisplayedInviteType = function() return kind end
+    local ns = load(showOffline())
+    open(ns)
+    local function inside(f, b)
+        local tw, bw = b.text:GetStringWidth(), b:GetWidth()
+        return tw + ns.Card.BUTTON_ROOM <= bw + 0.5, ("%s: text %d in a %d button"):format(b.text:GetText(), tw, bw)
+    end
+    local f = pick(ns, "Corvin")
+    T.falsy(f.wide, "a plain Invite shares the row with Whisper")
+    T.truthy(inside(f, f.invite)); T.truthy(inside(f, f.whisper))
+    kind = "REQUEST_INVITE"
+    f = pick(ns, "Lirien"); f = pick(ns, "Corvin")
+    T.eq(f.invite.text:GetText(), REQUEST_INVITE)
+    T.truthy(f.wide, "Request to Join Group takes the full width")
+    T.truthy(inside(f, f.invite))
+    local point, rel, relPoint = f.whisper:GetPoint(1)
+    T.eq(point .. " " .. relPoint, "BOTTOMLEFT TOPLEFT", "Whisper sits above Invite, not on top of it")
+    T.truthy(rel == f.invite)
+    kind = "INVITE"
+    f = pick(ns, "Lirien"); f = pick(ns, "Corvin")
+    T.falsy(f.wide, "back on one row for the next member")
+    _G.GetDisplayedInviteType, _G.REQUEST_INVITE = real, word
     clean()
 end)
 
@@ -1531,6 +1562,27 @@ T.test("chat: a name click whispers, a right-click opens the member's menu; othe
     T.eq(refs[1], "item:19019")
     T.eq(#refs, 1, "never SetItemRef for a name: from Daylight UI's code it taints the game's menu")
     S.Whisper, _G.SetItemRef = realW, realRef
+    clean()
+end)
+
+T.test("chat: a community invite never goes to SetItemRef from the guild page; Shift pastes it", function()
+    local ns = load(chatSpec())
+    local page = chatTab(ns)
+    local club = stub.Communities()
+    local realRef = _G.SetItemRef
+    _G.SetItemRef = stub.ClubTicketLink
+    local onLink = page.log:GetScript("OnHyperlinkClick")
+    onLink(page.log, "clubTicket:ABC123", "[Join: Friends]", "LeftButton")
+    T.eq(club.taint, nil, "the game's invite listener isn't made from Daylight UI's click")
+    T.eq(#club.requested, 0)
+    local pasted
+    local realInsert = DaylightUI.InsertLink
+    DaylightUI.InsertLink = function(text) pasted = text return true end
+    local realMod = _G.IsModifiedClick
+    _G.IsModifiedClick = function(what) return what == "CHATLINK" end
+    onLink(page.log, "clubTicket:ABC123", "[Join: Friends]", "LeftButton")
+    T.eq(pasted, "[Join: Friends]")
+    _G.IsModifiedClick, DaylightUI.InsertLink, _G.SetItemRef = realMod, realInsert, realRef
     clean()
 end)
 

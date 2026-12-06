@@ -1887,6 +1887,39 @@ T.test("tooltip: a spell's cost in its power color, numbers popped, heals green,
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
+T.test("tooltip: meters picked, the game's ranges and descriptions read meters, item lines too", function()
+    login(itemWorld)
+    _G.MANA = "Mana"
+    local at = withLines(GameTooltip)
+    local H = DaylightUI.Win.Parts.Hex
+    DaylightUI:Set("general", "distance", "meters")
+    stub.RunTimers()
+    local pop = H({ DaylightUI.Style.Pop() })
+    fill(GameTooltip, Enum.TooltipDataType.Spell, { id = 1 }, {
+        { "Thunder Clap", nil, 1, 1, 1 },
+        { "20 Rage", "8-35 yd range", 1, 1, 1, 1, 1, 1 },
+        { "Blasts enemies within 8 yards.", nil, 1, 0.82, 0 },
+    })
+    T.eq(at(2, "Right"):GetText(), pop .. "7.3|r-" .. pop .. "32|r m range")
+    T.eq(at(3):GetText(), "Blasts enemies within " .. pop .. "7.3|r meters.")
+    -- Secret mid-fight: left as the game wrote it, no error.
+    fill(GameTooltip, Enum.TooltipDataType.Spell, { id = 1 }, {
+        { "Thunder Clap", nil, 1, 1, 1 },
+        { stub.Secret("20 Rage"), stub.Secret("30 yd range"), 1, 1, 1, 1, 1, 1 },
+    })
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    for _, green in ipairs({ true, false }) do
+        DaylightUI:Set("Tooltip", "greenStats", green)
+        stub.RunTimers()
+        fill(GameTooltip, Enum.TooltipDataType.Item, { id = 1003, hyperlink = "potion" }, {
+            "Potion", { "Use: Stuns enemies within 10 yards.", nil, 0, 1, 0 },
+        })
+        T.eq(at(2):GetText(), "Use: Stuns enemies within 9.1 meters.", "green stats " .. tostring(green))
+        T.rgb(at(2).__textColor, { 0, 1, 0 }, "the game's green kept")
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 -- A macro on an action bar fills the tooltip with its spell's lines under the
 -- Macro data type (seen in game: it kept the game's blue and yellow).
 T.test("tooltip: a macro's spell lines get the same look as the spell's, without a Spell ID", function()
@@ -1954,6 +1987,34 @@ T.test("tooltip: a heal with 'focus' later in the sentence stays a heal; an aura
     T.truthy(at(2):GetText():find(H(INK.GOOD) .. "20|r health", 1, true), "the heal green: " .. at(2):GetText())
     T.rgb(at(3).__textColor, INK.TEXT, "a long white line (an aura's sentence) our text color, not the game's white")
     _G.FOCUS = nil
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Hamstring rank 2's "Requires Battle Stance, Berserker Stance" is longer than
+-- a short line, but it's a requirement, not an aura's sentence: a label like
+-- Whirlwind's "Requires Berserker Stance", in the Simple look and in
+-- Tips.GameSide (the generic rich card and Daylight UI's own tooltips).
+T.test("tooltip: a spell's long white 'Requires' line is a label like a short one", function()
+    login(itemWorld)
+    local at = withLines(GameTooltip)
+    local Tips, INK = DaylightUI.Tips, DaylightUI.Style.INK
+    local stances = "Requires Battle Stance, Berserker Stance"
+    T.truthy(#stances > Tips.SHORT_LINE, "longer than a short line")
+    fill(GameTooltip, Enum.TooltipDataType.Spell, { id = 7372 }, {
+        { "Hamstring", "Rank 2", 1, 1, 1, 0.5, 0.5, 0.5 },
+        { "Instant", stances, 1, 1, 1, 1, 1, 1 },
+        { "Requires Berserker Stance", nil, 1, 1, 1 },
+        { "Increases Intellect by 31 for all party members.", nil, 1, 1, 1 },
+    })
+    T.rgb(at(2, "Right").__textColor, INK.LABEL, "two stances: the label color")
+    T.rgb(at(3).__textColor, INK.LABEL, "one stance: the label color")
+    T.rgb(at(4).__textColor, INK.TEXT, "an aura's sentence: still the text color")
+    local _, c = Tips.GameSide(stances, { r = 1, g = 1, b = 1 })
+    T.rgb(c, INK.LABEL, "GameSide: two stances a label")
+    _, c = Tips.GameSide("Requires Berserker Stance", { r = 1, g = 1, b = 1 })
+    T.rgb(c, INK.LABEL, "GameSide: one stance a label")
+    _, c = Tips.GameSide("Increases Intellect by 31 for all party members.", { r = 1, g = 1, b = 1 })
+    T.rgb(c, INK.TEXT, "GameSide: an aura's sentence text")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -2312,6 +2373,67 @@ T.test("tooltip: a quest Questie or the game already shows is not put back", fun
         { "Legashi Satyr", "Level 51", "Satyr Slaying!", "0/5 Legashi Satyr slain" })
     update(GameTooltip, 0.02)
     T.eq(GameTooltip:NumLines(), 4, "the game's own lines stay the only ones")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Seen in game (Burning Steppes, Dragonkin Menace): Questie picks a mob's row
+-- by its own database's objective number and reads that number's text from the
+-- quest log. Forever lists the objectives in another order, so a Black Wyrmkin
+-- said "Black Drake slain" and a Black Drake "Black Wyrmkin slain 0/4". The
+-- game's own lines for the mob say which objective it is.
+local MENACE = "|cFFFF8040[54+] Dragonkin Menace|r"
+local function menaceData(row, done)
+    return satyrData({
+        { type = 17, id = 4182, leftText = "Dragonkin Menace" },
+        { type = 8, leftText = row, completed = done },
+    })
+end
+
+T.test("tooltip: Questie's row for another objective of the quest becomes the game's own", function()
+    login(itemWorld)
+    local at = withLines(GameTooltip)
+    local Parts, Style = DaylightUI.Win.Parts, DaylightUI.Style
+    local update = GameTooltip:GetScript("OnUpdate")
+    -- A Black Wyrmkin: the game counts it for the Wyrmkin, Questie wrote the Drake's row.
+    fill(GameTooltip, Enum.TooltipDataType.Unit, menaceData("0/4 Black Wyrmkin slain", false), { "Black Wyrmkin", "Level 53" })
+    GameTooltip:AddLine(MENACE)
+    GameTooltip:AddLine("   |cFF40C040Black Drake slain: 1/1  |cFF999999[12%]|r")
+    update(GameTooltip, 0.02)
+    T.eq(GameTooltip:NumLines(), 4, "no row added: Questie's is rewritten")
+    T.eq(at(3):GetText(), MENACE, "Questie's title stays")
+    T.eq(at(4):GetText(), "   " .. Parts.Hex(Style.INK.TEXT) .. "0/4 Black Wyrmkin slain|r", "the Wyrmkin's own count")
+    -- A Black Drake: the other way round, a finished one.
+    fill(GameTooltip, Enum.TooltipDataType.Unit, menaceData("Black Drake slain: 1/1", true), { "Black Drake", "Level 52" })
+    GameTooltip:AddLine(MENACE)
+    GameTooltip:AddLine("   |cFFEEEEEE0/4 Black Wyrmkin slain")
+    update(GameTooltip, 0.02)
+    T.eq(GameTooltip:NumLines(), 4)
+    T.truthy(at(4):GetText():find("Black Drake slain", 1, true), "the Drake's own row")
+    T.falsy(at(4):GetText():find("Wyrmkin", 1, true), "not the Wyrmkin's")
+    T.truthy(at(4):GetText():find(DaylightUI.L["Complete"], 1, true), "finished, painted like Questie's")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("tooltip: Questie's rows that name the game's objective, and party rows, are kept", function()
+    login(itemWorld)
+    local at = withLines(GameTooltip)
+    local Style = DaylightUI.Style
+    local pop = DaylightUI.Win.Parts.Hex({ Style.Accent() })
+    local update = GameTooltip:GetScript("OnUpdate")
+    -- The same objective in Questie's words: its drop chance stays.
+    fill(GameTooltip, Enum.TooltipDataType.Unit, menaceData("Black Wyrmkin slain: 0/4", false), { "Black Wyrmkin", "Level 53" })
+    GameTooltip:AddLine(MENACE)
+    GameTooltip:AddLine("   |cFFEEEEEE0/4 Black Wyrmkin slain  |cFF999999[100%]|r")
+    update(GameTooltip, 0.02)
+    T.eq(at(4):GetText(), "   |cFFEEEEEE0/4 Black Wyrmkin slain  " .. pop .. "[100%]|r", "Questie's row as it was")
+    -- A party member's row (their name after it) is theirs: the game's data
+    -- here is only your own count, so it isn't swapped.
+    fill(GameTooltip, Enum.TooltipDataType.Unit, menaceData("0/4 Black Wyrmkin slain", false), { "Black Wyrmkin", "Level 53" })
+    GameTooltip:AddLine(MENACE)
+    GameTooltip:AddLine("   |cFFEEEEEEBlack Drake slain: 0/1 (|cFFC79C6ESomeone|r|cFFEEEEEE)|r")
+    update(GameTooltip, 0.02)
+    T.truthy(at(4):GetText():find("Someone", 1, true), "their row stays")
+    T.eq(GameTooltip:NumLines(), 4)
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 

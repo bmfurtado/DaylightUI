@@ -2418,13 +2418,9 @@ T.test("cdm effects: the warrior stance you're in is lit, and the light moves wi
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
--- Your own swing, and the target dodging it the moment its result lands
--- (DUI.Dodges tells your dodged attacks from a teammate's).
-local function myDodge()
-    stub.FireEvent("PLAYER_SWING", 2.6, Enum.PlayerSwingType.MainHand)
-    stub.Advance(0.45)
-    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1)
-end
+-- Your attack dodged: the target's DODGE, then the combo point it gives you
+-- (DUI.Dodges reads the window from that point).
+local function myDodge() stub.MyDodge(0.05) end
 
 -- On Forever the game says Overpower isn't usable outside Battle Stance even
 -- right after a dodge, so a warrior in Defensive or Berserker never saw it light
@@ -2477,7 +2473,12 @@ T.test("cdm effects: Overpower lights up after the target dodges, in any stance"
     stance = 1
     stub.FireEvent("UPDATE_SHAPESHIFT_FORM"); stub.RunTimers()
     stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1); stub.RunTimers()
-    T.falsy(Fx.GlowShown(ess[1]), "Battle Stance, the game says no: someone else's dodge")
+    T.falsy(Fx.GlowShown(ess[1]), "Battle Stance, no combo point: someone else's dodge")
+    myDodge(); stub.RunTimers()
+    T.truthy(Fx.GlowShown(ess[1]), "Battle Stance, your dodge: lit before the game says so")
+    stub.Advance(1)
+    stub.ComboGone(); stub.RunTimers()
+    T.falsy(Fx.GlowShown(ess[1]), "the point gone: the window closed early")
     gameSays = true
     stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers()
     T.truthy(Fx.GlowShown(ess[1]), "the game says yes")
@@ -2528,7 +2529,7 @@ T.test("cdm window: a lit Overpower counts its 5 s down round the icon, renews, 
     T.near(CW.Left(ess[1]), 3, 0.001, "someone else's dodge doesn't renew it")
     -- Dodged again while lit: full time back. The target's dodge is Overpower's
     -- trigger, not Revenge's.
-    frame(0.55)
+    frame(0.95)
     myDodge(); stub.RunTimers()
     T.eq(CW.Left(ess[1]), 5, "a new dodge: 5 s again")
     T.near(CW.Left(ess[2]), 4, 0.001, "Revenge isn't renewed by the target's dodge")
@@ -2888,6 +2889,60 @@ T.test("cdm sounds: usable sounds as the condition comes true, not as rage comes
     cds[111] = { duration = 0 }
     usableEvent()
     T.eq(#got, 2, "off cooldown with the proc still up")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- A player's rogue: Shank's "Sound when usable" rang as every loading screen ended.
+-- While the screen is up the spells read not castable (or on cooldown), and the
+-- first read after it is no news: it's kept, but nothing sounds. Login and /reload
+-- (no loading screen event of ours, only entering the world) too.
+T.test("cdm sounds: a loading screen ending sets off no usable, ready or buff sound", function()
+    local DUI, AB, set, ess, bars = fxWorld()
+    local Fx = AB.CdmEffects
+    local cds = withCooldowns(ess)
+    local can = { [111] = true }
+    C_Spell.IsSpellUsable = function(sid) return can[sid] == true, false end
+    T.truthy(AB.CdmData.SetSpellValue(set, 11, "usableSound", "kit:353423"))
+    T.truthy(AB.CdmData.SetSpellValue(set, 11, "readySound", "kit:353402"))
+    T.truthy(AB.CdmData.SetSpellValue(set, 21, "buffSound", "dui:done"))
+    local got = listenAlerts(DUI)
+    local function usableEvent() stub.FireEvent("SPELL_UPDATE_USABLE"); stub.RunTimers() end
+    cds[111] = { duration = 0 }
+    pass(AB)
+    usableEvent()
+    T.eq(#got, 0, "usable from the start: nothing changed")
+    local piece = set.pieces[21]
+    Fx.BuffMoment(piece, bars[1], false)
+    -- A loading screen: the spell reads not castable and on cooldown, the buff gone.
+    stub.Advance(10)
+    stub.FireEvent("LOADING_SCREEN_ENABLED")
+    can[111] = false
+    cds[111] = { duration = 8, isOnGCD = false }
+    cdEvent()
+    usableEvent()
+    Fx.BuffMoment(piece, bars[1], true)
+    stub.Advance(4)
+    stub.FireEvent("PLAYER_ENTERING_WORLD"); stub.RunTimers()
+    stub.Advance(1)
+    stub.FireEvent("LOADING_SCREEN_DISABLED")
+    -- In the world again: castable, off cooldown, the buff back.
+    can[111] = true
+    cds[111] = { duration = 0 }
+    cdEvent()
+    usableEvent()
+    Fx.BuffMoment(piece, bars[1], false)
+    T.deq(got, {}, "the loading screen ending is no news")
+    -- Entering the world alone (login, /reload) settles the same way.
+    stub.Advance(Fx.SETTLE + 1)
+    can[111] = false; usableEvent()
+    stub.FireEvent("PLAYER_ENTERING_WORLD"); stub.RunTimers()
+    can[111] = true; usableEvent()
+    T.deq(got, {}, "nor a reload's first read")
+    -- Settled: a real change sounds again.
+    stub.Advance(Fx.SETTLE + 1)
+    can[111] = false; usableEvent()
+    can[111] = true; usableEvent()
+    T.deq(got, { "kit:353423" }, "Shank turning usable in play still sounds")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -3395,6 +3450,35 @@ local function auraWorld(selfAura, buffIcons)
     return DUI, AB, E, D, set, ess, bars, icons
 end
 
+-- A bleed tracked by Daylight UI's own aura icon (no game item for it) never asked
+-- its form: set to Cat Form only, Rake and Rip still showed in Bear Form.
+T.test("cdm auras: an aura icon left out of the form you're in goes away, back in its form", function()
+    local DUI, AB, E, D, set = auraWorld(false)
+    DUI.DB.General().motion = false
+    stub.units.player = stub.units.player or { name = "Tester" }
+    stub.units.player.class = "DRUID"
+    local form = 2
+    local spells = { 5487, 768 }
+    _G.GetNumShapeshiftForms = function() return #spells end
+    _G.GetShapeshiftFormInfo = function(i) return 136000 + i, form == i, true, spells[i] end
+    T.truthy(D.SetSpellValue(set, 41, "hideInBear", true))
+    stub.FireEvent("UPDATE_SHAPESHIFT_FORM")
+    AB.CdmRows.Refresh(); stub.RunTimers()
+    local h = AB.CdmAuras.Frame(41)
+    T.truthy(h and h:IsShown() and h:GetAlpha() > 0, "Cat Form: shown")
+    form = 1
+    stub.FireEvent("UPDATE_SHAPESHIFT_FORM"); stub.RunTimers()
+    AB.CdmRows.Refresh(); stub.RunTimers()
+    T.truthy(not frameOf(41):IsShown() or h:GetAlpha() == 0, "Bear Form: out of sight")
+    stub.FireEvent("PLAYER_TARGET_CHANGED"); stub.RunTimers()
+    T.truthy(not frameOf(41):IsShown() or h:GetAlpha() == 0, "a new target doesn't bring it back")
+    form = 2
+    stub.FireEvent("UPDATE_SHAPESHIFT_FORM"); stub.RunTimers()
+    AB.CdmRows.Refresh(); stub.RunTimers()
+    T.truthy(frameOf(41):IsShown() and h:GetAlpha() > 0, "back in Cat Form: back")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 -- selfAura false doesn't mean "on the target": Battle Shout says false because
 -- it reaches the party. The game looks on you, then your target, whatever it says
 -- (scanUnits in CooldownViewerItemData.lua), and so does the addon.
@@ -3449,6 +3533,7 @@ T.test("cdm sounds: a buff's end sound plays once as it drops, not for a new tar
     local got = listenAlerts(DUI)
     local h, p = AB.CdmAuras.Frame(41), set.pieces[41]
     T.truthy(h.wantsUp, "the holder asks whether it's up")
+    stub.FireEvent("PLAYER_ENTERING_WORLD"); stub.RunTimers()
     Fx.BuffMoment(p, h, false)
     Fx.BuffMoment(p, h, true)
     T.eq(#got, 0, "just entered the world")

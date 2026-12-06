@@ -126,6 +126,8 @@ function Fx.FormNow() return formNow end
 local function offForm(b)
     return formNow ~= nil and Fx.Get(b, "hideIn" .. formNow) == true
 end
+-- The same for a piece whose item the effects don't run (Daylight UI's aura icons).
+function Fx.OffForm(p) return p ~= nil and offForm(p) end
 
 local weak = { __mode = "k" }
 local opts = setmetatable({}, weak)        -- item -> its button table (claimed items only)
@@ -779,7 +781,7 @@ flags:SetScript("OnEvent", function() DUI.SafeCall(Fx.HoldSlides) end)
 -- with its icons.
 Fx.SOUND_GAP = 0.5
 Fx.ARM_MIN = 2           -- seconds; a cast's OnCooldownDone sooner than this was only the GCD
-Fx.SETTLE = 2            -- seconds after entering the world; buffs already up aren't news
+Fx.SETTLE = 2            -- seconds after entering the world or a loading screen: states read again aren't news
 Fx.END_QUIET = 0.5       -- seconds after a new target; its debuffs leaving view didn't end
 
 local heard = setmetatable({}, weak)      -- piece -> when it last sounded
@@ -788,11 +790,18 @@ local wasDown = setmetatable({}, weak)    -- piece -> its buff's last plain down
 local realCool = setmetatable({}, weak)   -- item -> true when this cooldown is real (not a wand shot's)
 local armed = setmetatable({}, weak)      -- item -> when you cast it while its cooldown was unreadable
 local castAt = setmetatable({}, weak)     -- item -> when you last cast its spell (one with a cooldown)
-local enteredAt, targetAt = GetTime(), 0
+local enteredAt, targetAt, loading = nil, 0, false
+
+-- While a loading screen is up and for SETTLE after it (login and /reload too),
+-- spells can read not castable or on cooldown and buffs gone, then come back. The
+-- new state is kept, but coming back from a loading screen isn't something to ring for.
+local function settling()
+    return loading or (enteredAt ~= nil and GetTime() - enteredAt < Fx.SETTLE)
+end
 
 local function playSound(item, button, key)
     local s = Fx.Get(button, key)
-    if s == "none" or type(button) ~= "table" or away[item] then return end
+    if s == "none" or type(button) ~= "table" or away[item] or settling() then return end
     local now = GetTime()
     if heard[button] and now - heard[button] < Fx.SOUND_GAP then return end
     heard[button] = now
@@ -825,10 +834,9 @@ function Fx.BuffMoment(piece, item, isDown, id)
     if was ~= nil and was ~= isDown then tell(isDown and "CooldownBuffDown" or "CooldownBuffUp", item, id) end
     if was == true and not isDown then playSound(item, piece, "buffSound")
     elseif was == false and isDown then
-        -- Really ended, not a new target's debuffs leaving view or a zone change
-        -- or death clearing them all.
-        local now = GetTime()
-        if now - targetAt < Fx.END_QUIET or now - enteredAt < Fx.SETTLE then return end
+        -- Really ended, not a new target's debuffs leaving view or death clearing
+        -- them all (a zone change: playSound waits while settling).
+        if GetTime() - targetAt < Fx.END_QUIET then return end
         local dead = UnitIsDeadOrGhost("player")
         if plainOf(dead) == true then return end
         playSound(item, piece, "buffEndSound")
@@ -836,6 +844,8 @@ function Fx.BuffMoment(piece, item, isDown, id)
 end
 
 DUI.RegisterEvent("PLAYER_ENTERING_WORLD", function() enteredAt = GetTime() end)
+DUI.RegisterEvent("LOADING_SCREEN_ENABLED", function() loading = true end)
+DUI.RegisterEvent("LOADING_SCREEN_DISABLED", function() loading, enteredAt = false, GetTime() end)
 DUI.RegisterEvent("PLAYER_TARGET_CHANGED", function() targetAt = GetTime() end)
 
 -- cdState changed from was to now (both plain): ready or on cooldown. quiet = the
@@ -1121,12 +1131,11 @@ local function readAlert(item)
     if was ~= (alerts[item] == true) then tell("CooldownProc", item, nil, not was) end
 end
 
--- Overpower on Forever: a dodge by your target opens a 5 s window, kept as a
--- hidden buff on you that can't be read in a fight. The game only answers
--- "usable" in Battle Stance, so outside it Overpower never lit up for a warrior
--- who'd swap stances to use it. Outside Battle Stance, the target's dodge of
--- your own attack (DUI.Dodges: in a group the target dodges everyone's) opens
--- the window here. In Battle Stance the game's own answer stands.
+-- Overpower on Forever: your target dodging your attack opens a 5 s window,
+-- and the game only answers "usable" in Battle Stance, so outside it Overpower
+-- never lit up for a warrior who'd swap stances to use it. DUI.Dodges reads
+-- the window from the combo point it gives you, in every stance; the game's
+-- own yes in Battle Stance counts too.
 Fx.OVERPOWER = { [7384] = true, [7887] = true, [11584] = true, [11585] = true }
 Fx.OVERPOWER_WINDOW = 5
 local dodgedAt = nil
@@ -1135,8 +1144,7 @@ local function overpowerOpen(sid)
     if Fx.OVERPOWER[sid] ~= true then return false end
     -- Listening starts once a piece shows Overpower: only warriors pay for it.
     DUI.Dodges.Watch()
-    return dodgedAt ~= nil and formNow ~= "Battle"
-        and GetTime() - dodgedAt < Fx.OVERPOWER_WINDOW
+    return dodgedAt ~= nil and GetTime() - dodgedAt < Fx.OVERPOWER_WINDOW
 end
 
 DUI.RegisterEvent("PLAYER_TARGET_CHANGED", function()
@@ -1145,8 +1153,11 @@ end)
 DUI.On("TargetDodgedYou", function(now)
     dodgedAt = now
     Fx.Soon(false)
-    -- Nothing else says when the window ends.
+    -- A secret count never says when the window ends.
     C_Timer.After(Fx.OVERPOWER_WINDOW + 0.05, function() Fx.Soon(false) end)
+end)
+DUI.On("DodgeWindowEnded", function()
+    if dodgedAt then dodgedAt = nil; Fx.Soon(false) end
 end)
 
 -- Castable now, per the game (plain in combat too). A secret or missing answer
@@ -1683,6 +1694,8 @@ local function formChanged()
     if now == formNow then return end
     formNow = now
     Fx.UpdateAll()
+    -- Aura icons leave by the rows' pass, not by the effects' alpha.
+    if ns.CdmRows then ns.CdmRows.Refresh() end
 end
 Fx.FormChanged = formChanged
 for _, e in ipairs({ "UPDATE_SHAPESHIFT_FORM", "UPDATE_SHAPESHIFT_FORMS", "UPDATE_STEALTH", "PLAYER_ENTERING_WORLD" }) do

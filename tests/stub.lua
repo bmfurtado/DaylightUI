@@ -780,7 +780,22 @@ function Widget:Raise()
             top = math.max(top, w.__level)
         end
     end
-    self.__level = math.min(10000, math.max(self.__level or 0, top + 1))
+    local was = self.__level or 0
+    self.__level = math.min(10000, math.max(was, top + 1))
+    -- The client moves the children with it, and one set below its parent (a
+    -- shell's background) comes up to just above it: seen in game, the card's
+    -- background then drew over its own buttons.
+    local delta = self.__level - was
+    if delta == 0 then return end
+    local function lift(f)
+        for _, child in ipairs({ f:GetChildren() }) do
+            if type(child.__level) == "number" then
+                child.__level = math.max(child.__level + delta, f.__level + 1)
+            end
+            lift(child)
+        end
+    end
+    lift(self)
 end
 -- In secure mode an attribute change runs what the client would run: the frame's
 -- _onstate-<name> snippet for a "state-<name>" attribute, and its OnAttributeChanged.
@@ -895,7 +910,18 @@ function Widget:SetVertexColor(r, g, b, a)
     self.__vertex = { r, g, b, a }; self.__gradient = nil
     self.__vertexAlpha = stub.AlphaRule and rawget(self, "__type") == "Texture" and a or nil
 end
-function Widget:GetVertexColor() local v = self.__vertex or {}; return v[1] or 1, v[2] or 1, v[3] or 1, v[4] or 1 end
+-- The same one alpha reads back as the vertex color's 4th value, so a texture
+-- hidden with SetAlpha(0) reports a clear vertex color (BackdropTemplateMixin's
+-- GetBackdropColor is its Center's GetVertexColor). Under stub.AlphaRule.
+function Widget:GetVertexColor()
+    local v = self.__vertex or {}
+    local a = v[4] or 1
+    if stub.AlphaRule and rawget(self, "__type") == "Texture" then
+        a = self.__vertexAlpha
+        if a == nil then a = self.__alpha or v[4] or 1 end
+    end
+    return v[1] or 1, v[2] or 1, v[3] or 1, a
+end
 function Widget:SetRotation(r) self.__rotation = r end
 function Widget:SetDesaturated(v) self.__desaturated = v and true or false end
 function Widget:SetDesaturation(v) self.__desaturation = v; self.__desaturated = v ~= 0 end
@@ -1229,6 +1255,16 @@ end
 -- Invite and Promote run from a click on an addon's menu. The game's secure slash
 -- commands (/ginvite, /gpromote...) run inside a secure macro click are allowed.
 -- Returns true when the call may run.
+-- A call the client refuses from any macro, even a secure one with no addon
+-- taint: the game's "A macro script has been blocked from an action only
+-- available to the Blizzard UI" box. Seen in game with the guild's Invite run
+-- by a secure /ginvite macro button. Returns true when the call may run.
+function stub.NotFromMacro(what)
+    if (stub.inMacro or 0) == 0 then return true end
+    stub.errors[#stub.errors + 1] = "MACRO_ACTION_FORBIDDEN: " .. what
+    return false
+end
+
 function stub.SecureOnly(what)
     if (stub.inSecure or 0) > 0 then return true end
     stub.errors[#stub.errors + 1] = "ADDON_ACTION_FORBIDDEN: " .. what
@@ -2346,7 +2382,23 @@ end
 _G.UnitPower = function(u, kind)
     local x = U(u)
     if kind == 0 then return x and x.mana or 0 end
+    -- A warrior's combo point (power 4) is the Overpower window on Forever.
+    if kind == 4 and x and (x.comboPoints ~= nil or x.class == "WARRIOR") then return x.comboPoints or 0 end
     return x and x.power or 0
+end
+-- Your attack dodged, as the game tells it on Forever: the target's DODGE and,
+-- a moment later, a warrior's combo point (the Overpower window).
+function stub.MyDodge(before)
+    stub.FireEvent("UNIT_COMBAT", "target", "DODGE", "", 0, 1)
+    if before then stub.Advance(before) end
+    local me = stub.units.player
+    me.comboPoints = (me.comboPoints or 0) + 1
+    stub.FireEvent("UNIT_POWER_FREQUENT", "player", "COMBO_POINTS")
+end
+-- The combo point gone: Overpower spent or its window over.
+function stub.ComboGone()
+    stub.units.player.comboPoints = 0
+    stub.FireEvent("UNIT_POWER_FREQUENT", "player", "COMBO_POINTS")
 end
 _G.UnitPowerMax = function(u, kind)
     local x = U(u)
@@ -2745,6 +2797,13 @@ local function slashLine(text)
             if string.lower(word) == string.lower(cmd) then return fn(rest) end
         end
     end
+    -- Chat-type words aren't in SlashCmdList: the macro's edit box sends them
+    -- (ChatEdit_ParseText, then SendChatMessage from the game's own code).
+    for _, w in ipairs({ "/i", "/instance" }) do
+        if string.lower(cmd) == w and rest ~= "" and C_ChatInfo and C_ChatInfo.SendChatMessage then
+            return C_ChatInfo.SendChatMessage(rest, "INSTANCE_CHAT")
+        end
+    end
 end
 function stub.SecureClick(b, button, down)
     button = button or "LeftButton"
@@ -2790,9 +2849,21 @@ function stub.SecureClick(b, button, down)
             if text == "/reload" then ReloadUI()
             elseif useItem then useBagItem(useItem)
             elseif type(text) == "string" then
-                -- A macro runs its lines one after another.
-                for line in string.gmatch(text, "[^\n]+") do slashLine(line) end
+                -- A macro runs its lines one after another. stub.inMacro says a
+                -- call runs from a macro: some calls refuse that (stub.NotFromMacro).
+                stub.inMacro = (stub.inMacro or 0) + 1
+                local okm, errm = pcall(function()
+                    for line in string.gmatch(text, "[^\n]+") do slashLine(line) end
+                end)
+                stub.inMacro = stub.inMacro - 1
+                if not okm then error(errm, 0) end
             end
+        end
+        -- SECURE_ACTIONS.click: clicks the "clickbutton" frame. A disabled
+        -- button's Click does nothing.
+        if acts and attr("type") == "click" then
+            local d = attr("clickbutton")
+            if type(d) == "table" and d.Click and not (d.IsEnabled and not d:IsEnabled()) then d:Click(button) end
         end
         -- SECURE_ACTIONS.item (SecureTemplates.lua): an item that can be worn and
         -- isn't is equipped by name, whatever else it does; anything else is used.
@@ -3101,6 +3172,63 @@ local BASE_TEMPLATES = {
 _G.InlineHyperlinkFrame_OnClick = function(self, link, text, button)
     SetItemRef(link, text, button)
 end
+
+-- A community invite ("[Join: Name]", link clubTicket:<id>): the game's link
+-- handler (ItemRefHandlersShared.lua) and Blizzard_Communities/CommunitiesHyperlink.lua,
+-- line for line. The game makes ONE ticket listener, on the first invite click
+-- of the session, and sets its OnEvent then. Made while an addon's code was on
+-- the stack, its OnEvent runs tainted for the rest of the session: its
+-- C_Club.GetLastTicketResponse (HasRestrictions) is refused with "blocked from an
+-- action only available to the Blizzard UI", blamed on that addon, for every
+-- later invite too, even one clicked in the game's own chat; the ticket stays
+-- pending, so its window never opens. stub.Communities() puts a fresh one in
+-- place and returns its record: requested and opened ticket ids, the listener's
+-- taint. stub.ClubTicketLink(link, text, button) is the game's handler (route a
+-- test's SetItemRef to it); stub.ClubTicketAnswer(id) is the server's reply.
+function stub.Communities()
+    local club = { requested = {}, opened = {}, taint = nil }
+    local pendingTicketIds = {}
+    local ticketListener
+    local function onEvent(self, event, ticketId)
+        if event ~= "CLUB_TICKET_RECEIVED" then return end
+        if club.taint then
+            stub.errors[#stub.errors + 1] = "ADDON_ACTION_FORBIDDEN: " .. club.taint .. " C_Club.GetLastTicketResponse()"
+            return
+        end
+        if pendingTicketIds[ticketId] then
+            -- No error: CommunitiesFrame.CommunitiesList:AddTicket opens the window on the invite.
+            club.opened[#club.opened + 1] = ticketId
+            pendingTicketIds[ticketId] = nil
+            if next(pendingTicketIds) == nil then ticketListener:UnregisterEvent("CLUB_TICKET_RECEIVED") end
+        end
+    end
+    _G.CommunitiesHyperlink = {
+        OnClickLink = function(ticketId)
+            if not ticketListener then
+                ticketListener = CreateFrame("Frame")
+                club.taint = stub.AddonOnStack()
+                ticketListener:SetScript("OnEvent", onEvent)
+            end
+            if not pendingTicketIds[ticketId] then
+                ticketListener:RegisterEvent("CLUB_TICKET_RECEIVED")
+                pendingTicketIds[ticketId] = true
+                club.requested[#club.requested + 1] = ticketId -- C_Club.RequestTicket(ticketId)
+            end
+        end,
+    }
+    stub.club = club
+    stub.onReset = stub.onReset or {}
+    stub.onReset[#stub.onReset + 1] = function() _G.CommunitiesHyperlink, stub.club = nil, nil end
+    return club
+end
+function stub.ClubTicketLink(link, text, button)
+    if IsModifiedClick("CHATLINK") and button == "LeftButton" then
+        if ChatFrameUtil.InsertLink(text) then return end
+    end
+    local ticketId = string.match(link, "^clubTicket:([^:]*)")
+    CommunitiesHyperlink.OnClickLink(ticketId)
+end
+function stub.ClubTicketAnswer(ticketId) stub.FireEvent("CLUB_TICKET_RECEIVED", ticketId) end
 
 -- LinkUtil.lua (Blizzard_SharedXML), line for line: the game's player and
 -- Battle.net name links.
@@ -5037,7 +5165,7 @@ function stub.WrapSecrets()
     end
 end
 
-stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "Palette.lua", "Tips.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
+stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "Palette.lua", "Tips.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxWave.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
                     "Options/Widgets.lua", "Options/SampleStrip.lua", "Options/Nav.lua", "Options/Results.lua", "Options/Panel.lua", "GameMenu.lua", "Installer.lua", "InstallerDraft.lua", "InstallerPages.lua", "InstallerCards.lua", "InstallerScreen.lua", "InstallerUI.lua", "InstallerChrome.lua", "InstallerSteps.lua", "InstallerPlugins.lua", "InstallerLooks.lua", "InstallerDuel.lua", "Welcome.lua", "Clashes.lua", "Profiles.lua", "Alts.lua", "Plugins.lua", "API.lua", "Donators.lua", "PatchNotes.lua", "PatchNotesUI.lua", "TestBox.lua", "Windows/Feel.lua", "Windows/Frame.lua", "Windows/Room.lua", "Windows/Follow.lua", "Windows/Swap.lua", "Windows/Parts.lua", "Windows/Keys.lua", "Windows/Cast.lua", "Tour.lua" }
 stub.BUFFS_FILES = { "Core.lua", "Categories.lua", "Data.lua", "Classify.lua", "Auras.lua", "Spells.lua", "Layout.lua",
                      "Scan.lua", "Preview.lua", "Widgets.lua", "Bar.lua", "Feel.lua", "DebuffBar.lua", "Private.lua", "PreviewBar.lua", "ReminderData.lua", "ReminderRow.lua", "Reminder.lua", "ReminderSelf.lua", "ReminderItems.lua", "ReminderPicker.lua", "EdgeEditor.lua", "Commands.lua",
