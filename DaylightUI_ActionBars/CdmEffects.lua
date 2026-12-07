@@ -772,6 +772,28 @@ local flags = CreateFrame("Frame")
 flags:RegisterUnitEvent("UNIT_FLAGS", "player", "target")
 flags:RegisterUnitEvent("UNIT_FACTION", "player", "target")
 flags:SetScript("OnEvent", function() DUI.SafeCall(Fx.HoldSlides) end)
+-- A full aura update rebuilds them too (ProcessUnitAuraUpdate in
+-- Blizzard_ManagedAuraContainer.lua). The server sends one out of a fight now and
+-- then (icons were seen jumping on looting). In a fight its flag is secret and the
+-- buttons are locked anyway.
+do
+    local function fullUpdate(_, _, _, info)
+        local full = type(info) ~= "table" or (not issecretvalue(info.isFullUpdate) and info.isFullUpdate == true)
+        if full then DUI.SafeCall(Fx.HoldSlides) end
+    end
+    local rebuilt = CreateFrame("Frame")
+    rebuilt:RegisterUnitEvent("UNIT_AURA", "player", "target")
+    rebuilt:SetScript("OnEvent", fullUpdate)
+    -- Holders that watch your pet (Bestial Wrath) are rebuilt on its events.
+    local pet = CreateFrame("Frame")
+    pet:RegisterUnitEvent("UNIT_AURA", "pet")
+    pet:RegisterUnitEvent("UNIT_FLAGS", "pet")
+    pet:RegisterUnitEvent("UNIT_FACTION", "pet")
+    pet:SetScript("OnEvent", function(_, event, ...)
+        if event == "UNIT_AURA" then return fullUpdate(nil, event, ...) end
+        DUI.SafeCall(Fx.HoldSlides)
+    end)
+end
 
 -- Sounds ---------------------------------------------------------------
 -- Like a proc addon: a per-spell sound the moment it matters. Each fires on the
@@ -1150,11 +1172,13 @@ end
 DUI.RegisterEvent("PLAYER_TARGET_CHANGED", function()
     if dodgedAt then dodgedAt = nil; Fx.Soon(false) end
 end)
-DUI.On("TargetDodgedYou", function(now)
-    dodgedAt = now
+DUI.On("TargetDodgedYou", function(at)
+    dodgedAt = at
     Fx.Soon(false)
-    -- A secret count never says when the window ends.
-    C_Timer.After(Fx.OVERPOWER_WINDOW + 0.05, function() Fx.Soon(false) end)
+    -- A secret count never says when the window ends. It started at the point,
+    -- which can be up to a second before the dodge was reported.
+    local left = math.max(0, at + Fx.OVERPOWER_WINDOW - GetTime())
+    C_Timer.After(left + 0.05, function() Fx.Soon(false) end)
 end)
 DUI.On("DodgeWindowEnded", function()
     if dodgedAt then dodgedAt = nil; Fx.Soon(false) end
