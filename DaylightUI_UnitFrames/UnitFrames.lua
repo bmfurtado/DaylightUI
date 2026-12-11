@@ -381,6 +381,9 @@ UF.STATUS = {
     rest = { file = "status-rest.png", size = 0.48, color = { 0.6, 0.75, 1.0 } },
     level = { file = "status-level.png", size = 0.8 },
     pvp = { file = "status-pvp.png", size = 0.66 },
+    -- In combat (your own frame, Combat icon on): crossed swords in red, in
+    -- the Zzz's spot and size, unlike the PvP flag's bold badge.
+    combat = { file = "status-combat.png", size = 0.48, color = { 0.9, 0.2, 0.2 } },
 }
 -- PvP flagged: crossed swords, tinted by faction (Horde red, Alliance blue,
 -- neither or unknown a soft gray).
@@ -482,7 +485,7 @@ UF.RIM_SOLID = 0.84
 -- ring. Width as a fraction of the opening's radius (2 fills it exactly).
 UF.CLASS_ICON_FILL = 2.3
 UF.MODEL_CLOSER = 0.92    -- 3D camera distance, slightly closer than the game's portrait framing
-UF.PORTRAIT_MODES = { none = "None", class = "Class icon", ["2d"] = "2D portrait", ["3d"] = "3D portrait" }
+UF.PORTRAIT_MODES = { none = "None", class = "Icon", ["2d"] = "2D portrait", ["3d"] = "3D portrait" }
 UF.PORTRAIT_ORDER = { "none", "class", "2d", "3d" }
 
 UF.MIN_PORTRAIT_HEIGHT = 20   -- shorter frames get no ring, it would swamp them
@@ -851,10 +854,9 @@ end
 
 local function isSecret(v) return issecretvalue ~= nil and issecretvalue(v) end
 
--- NPC portraits: one pick for what NPCs show on every frame with a portrait,
--- over the frame's own portrait setting: their face, their model, or a set of
--- icons (Daylight UI's own, or a plugin's from DaylightUI.API's
--- AddNpcPortraits). An icon set is a creature icon for anything you can
+-- NPC icons: what NPCs show on a frame whose portrait is set to Icon, a set
+-- picked on the Portrait Icons page (Daylight UI's own, or a plugin's from
+-- DaylightUI.API's AddNpcPortraits). An icon set is a creature icon for anything you can
 -- attack, by its creature type, and one friendly icon for the rest. The type
 -- icons sit on a 4 x 4 sheet where cell N is creature type ID N, so a type the
 -- game keeps secret (PvP, restricted maps) still picks its cell, since
@@ -867,15 +869,15 @@ UF.NPC_ICONS = {
                  foesMirror = DUI.MEDIA .. "npc\\sheet-flip.png", size = 256 },
 }
 -- Menu words, translated by the options window like every menu's.
-UF.NPC_LOOKS = { ["2d"] = "2D portrait", ["3d"] = "3D portrait", daylight = "Daylight UI icons" }
-UF.NPC_LOOK_ORDER = { "2d", "3d", "daylight" }
+UF.NPC_LOOKS = { daylight = "Daylight UI icons" }
+UF.NPC_LOOK_ORDER = { "daylight" }
 
 local function pluginNpcSets()
     local R = DUI.APIReport
     return type(R) == "table" and R.NpcPortraits and R.NpcPortraits() or {}
 end
 
--- The NPC portrait menu: the built-in looks, then each plugin's sets. A saved
+-- The NPC icon sets: the built-in ones, then each plugin's sets. A saved
 -- pick whose plugin is off still reads by its name.
 function UF.NpcLookChoices()
     local values, order = {}, {}
@@ -895,15 +897,19 @@ function UF.NpcIconSet(look)
     return UF.NPC_ICONS[look] or UF.NPC_ICONS.daylight
 end
 
--- What u shows in f's portrait as an NPC: "2d", "3d", "icons", or nil when the
--- frame shows it its own way (NPC portraits off, a player, a sample).
+-- What u shows in f's portrait as an NPC: "icons" on a frame set to Icon, or
+-- nil when it shows the frame's own face or model (or is a player or a
+-- sample). A frame from when the NPC pick covered every frame keeps what its
+-- NPCs showed then (npcFace: "2d", "3d" or "icons") until its menu is used.
 function UF.NpcLook(f, u)
-    local look = f.npcLook
-    if type(look) ~= "string" or f.test or type(u) ~= "string" then return nil end
+    if f.test or type(u) ~= "string" then return nil end
+    local mode = f.backdropMode or f.portraitMode
+    local look = f.npcFace
+    if not look and mode == "class" and type(f.npcLook) == "string" then look = "icons" end
+    if not look then return nil end
     local isPlayer = UnitIsPlayer(u)
     if isSecret(isPlayer) or isPlayer ~= false or UnitExists(u) ~= true then return nil end
-    if look == "2d" or look == "3d" then return look end
-    return "icons"
+    return look
 end
 
 -- Puts u's NPC icon from f's picked set on tex.
@@ -971,6 +977,7 @@ do
     P.Role("unit.pvp.neutral", UF.PVP_NEUTRAL)
     P.Role("unit.leader", UF.STATUS.leader.color)
     P.Role("unit.rest", UF.STATUS.rest.color)
+    P.Role("unit.combat", UF.STATUS.combat.color)
 end
 -- An overshield: a shield bigger than the missing health. The part that doesn't
 -- fit runs back over the health from the frame's end, striped like any shield,
@@ -2291,24 +2298,27 @@ function UF.Layout(f, cfg, text, keepSize)
     -- The crest at home: nowhere beside the dragon, on the portrait's corner with
     -- the dragon off, else on the name tab, which then keeps room for it.
     f.crestSpot = ns.Spots.Valid(cfg.crestPos) and cfg.crestPos or nil
-    f.crestNudge = { x = tonumber(cfg.crestX) or 0, y = tonumber(cfg.crestY) or 0 }
+    f.crestNudge = { x = tonumber(cfg.crestX) or 0, y = tonumber(cfg.crestY) or 0, piece = cfg.crestSpotOld ~= true }
     local ringed = ((f.portrait and f.portrait:IsShown()) or f.portraitAway) and true or false
     f.crestOnRing = ringed and not f.eliteDragon and not f.iconsStay and not f.crestSpot
     f.crestOnTab = not f.crestSpot and not f.crestOnRing and not (ringed and f.eliteDragon)
     f.showLevel, f.showLeader, f.showResting = cfg.showLevel ~= false, cfg.showLeader ~= false, cfg.showResting ~= false
+    f.showCombat = cfg.showCombat == true
     f.levelCircle = cfg.levelCircle ~= false
     f.showPvP = cfg.showPvP ~= false
     -- "ring" means on the portrait (the socket's tag on the join), "foot" the
     -- ring's foot (both the frame's corner without one), else a Spots spot.
     f.levelSpot = ns.Spots.Valid(cfg.levelPos) and cfg.levelPos or nil
     f.levelFoot = cfg.levelPos == "foot"
-    f.levelNudge = { x = tonumber(cfg.levelX) or 0, y = tonumber(cfg.levelY) or 0 }
+    -- A profile that had the badge on an inside spot before those were centered
+    -- on their dot keeps the old placement (levelSpotOld) until a spot is picked.
+    f.levelNudge = { x = tonumber(cfg.levelX) or 0, y = tonumber(cfg.levelY) or 0, piece = cfg.levelSpotOld ~= true }
     -- The level number's own size (0 fits it to the badge) and color.
     f.levelPx = tonumber(cfg.levelTextSize) or 0
     f.levelColorMode, f.levelCustom = cfg.levelColor, cfg.levelCustom
     -- The resting Zzz: at home on the ring or name tab, or any Spots spot.
     f.restSpot = ns.Spots.Valid(cfg.restPos) and cfg.restPos or nil
-    f.restNudge = { x = tonumber(cfg.restX) or 0, y = tonumber(cfg.restY) or 0 }
+    f.restNudge = { x = tonumber(cfg.restX) or 0, y = tonumber(cfg.restY) or 0, piece = cfg.restSpotOld ~= true }
     f.iconScale = { leader = (cfg.leaderSize or 1), rest = (cfg.restSize or 1), pvp = (cfg.pvpSize or 1) }
     if f.tab then
         f.tabHeight = tonumber(cfg.tabHeight) or UF.TAB_HEIGHT
@@ -2779,7 +2789,7 @@ function UF.LayoutPortrait(f, cfg)
         DUI.Movers.Suspend(holder.key, not f.portraitFree)
         if not f.portraitFree then holder:Hide() end
     end
-    f.portraitMode = mode
+    f.portraitMode, f.npcFace = mode, cfg.npcFace
     if mode == "none" then
         p:Hide()
         ns.Socket.Layout(f, nil)
@@ -3232,6 +3242,7 @@ function UF.LayoutBackdrop(f, cfg, side, cut)
     local b = f.backdrop
     local mode = f.backdropOn and UF.BackdropMode(f, cfg) or nil
     f.backdropMode = mode
+    if mode then f.npcFace = cfg.npcFace end
     if not mode then
         b:Hide()
         return
@@ -3307,7 +3318,7 @@ function UF.UpdateBackdrop(f)
         Style.Gradient(b.fade, "HORIZONTAL", k[1], k[2], k[3], 0, k[1], k[2], k[3], 1)
     end
     local mode = f.backdropMode
-    -- An NPC wears the NPC portrait pick over the frame's own.
+    -- An NPC on an Icon frame wears the picked NPC icons.
     local npc = not sample and mode ~= "none" and UF.NpcLook(f, u)
     if npc == "icons" then
         UF.NpcIcon(f, b.art, u, outerRight)
@@ -3361,7 +3372,7 @@ function UF.UpdateBackdrop(f)
     b.fade:Hide()
 end
 
--- Class icons for players, the NPC portrait pick for NPCs, faces when the
+-- Class icons for players, the picked NPC icons for NPCs, faces when the
 -- class is secret.
 function UF.UpdatePortrait(f)
     if f.backdrop then UF.UpdateBackdrop(f) end
@@ -3373,7 +3384,7 @@ function UF.UpdatePortrait(f)
     local u = sample and "player" or f.unitToken
     local mode = f.portraitMode
     UF.HideHiddenIcons(p)
-    -- An NPC wears the NPC portrait pick over the frame's own.
+    -- An NPC on an Icon frame wears the picked NPC icons.
     local npc = not sample and UF.NpcLook(f, u)
     if npc == "icons" then
         UF.NpcIcon(f, p.icon, u, f.spec.slant == "left")
@@ -4825,6 +4836,11 @@ function UF.LayoutStatus(f, cfg)
         icons.rest:ClearAllPoints()
         icons.rest:SetPoint(at.point, f, at.relPoint, at.x, at.y)
     end
+    -- The combat swords stand in the Zzz's place, at its size, wherever it is.
+    local rw, rh = icons.rest:GetSize()
+    icons.combat:SetSize(rw, rh)
+    icons.combat:ClearAllPoints()
+    icons.combat:SetPoint("CENTER", icons.rest, "CENTER", 0, 0)
     local nudge = f.levelTagged and UF.LEVEL_NUDGE_TAG or onRing and UF.LEVEL_NUDGE or UF.LEVEL_NUDGE_BARE
     st.levelText:ClearAllPoints()
     st.levelText:SetPoint("CENTER", icons.level, "CENTER", nudge[1], nudge[2])
@@ -4929,23 +4945,28 @@ function UF.UpdateStatus(f, sample, animate)
         return
     end
     local u = f.unitToken
-    local leader, resting, pvp, faction
+    local leader, resting, pvp, faction, fighting
     if sample then
         leader = sample.leader == true
         resting = sample.rest == true
+        fighting = sample.combat == true
         pvp = sample.pvp == true
         faction = sample.faction
     elseif u then
         -- An empty group slot has no unit, and these checks refuse a nil one.
         leader = plainFlag(UnitIsGroupLeader, u)
         resting = u == "player" and plainFlag(IsResting)
+        fighting = u == "player" and UF.fighting == true
         pvp = plainFlag(UnitIsPVP, u)
         faction = pvp and select(1, plain(UnitFactionGroup, u))
     end
     -- When moved to a spot, the crown is the corner one (UF.UpdateLeader).
     showIcon(st.icons.leader, f.showLeader and leader and not f.leaderSpot
         and not (f.hideLeaderFight and UF.fighting), animate)
-    showIcon(st.icons.rest, f.showResting and resting == true, animate)
+    -- In a fight the combat swords take the Zzz's place, as on the game's frame.
+    local swords = f.showCombat and fighting == true
+    showIcon(st.icons.combat, swords, animate)
+    showIcon(st.icons.rest, f.showResting and resting == true and not swords, animate)
     showIcon(st.icons.pvp, f.showPvP and pvp, animate)
     if f.showPvP and pvp then
         local c = (faction and UF.PVP_COLORS[faction]) or UF.PVP_NEUTRAL

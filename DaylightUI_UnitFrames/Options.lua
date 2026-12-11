@@ -1937,16 +1937,20 @@ local function framePage(id, label, desc, opts)
             desc = id == "arena" and "The gap between one PvP frame and the next." or "The gap between one party frame and the next.", disabled = shown }
     end
     if opts.portrait then
+        -- Any pick, even the same one again, ends what an older profile's NPCs kept (UF.NpcLook).
+        local function portraitSet()
+            if DaylightUI:Get("UnitFrames", k("npcFace")) ~= nil then DaylightUI:Set("UnitFrames", k("npcFace"), nil) end
+        end
         frame[#frame + 1] = { type = "dropdown", key = k("portrait"), label = "Portrait",
             values = UF.PORTRAIT_MODES, order = UF.PORTRAIT_ORDER,
-            desc = "A ring over the outer end. Class icons show for players; NPCs show their face."
+            desc = "The picture at the frame's outer end. Icon shows the icons picked on the Portrait Icons page, for players, NPCs and pets."
                 .. " Needs a frame at least " .. UF.MIN_PORTRAIT_HEIGHT .. " tall.",
-            disabled = function(get) return shown(get) or tooShort(get) end, hidden = onCard }
+            onSet = portraitSet, disabled = function(get) return shown(get) or tooShort(get) end, hidden = onCard }
         if styled then
             frame[#frame + 1] = { type = "dropdown", key = k("portrait"), label = "Card picture",
                 values = UF.PORTRAIT_MODES, order = UF.PORTRAIT_ORDER,
-                desc = "What fills the card behind the name: the 3D model, the face, or the class icon (NPCs show their face). None leaves only the unit's colors.",
-                disabled = shown, hidden = noCard }
+                desc = "What fills the card behind the name: the 3D model, the face, or the icons picked on the Portrait Icons page. None leaves only the unit's colors.",
+                onSet = portraitSet, disabled = shown, hidden = noCard }
         end
         frame[#frame + 1] = { type = "dropdown", key = k("portraitShape"), label = "Shape", since = "1.8.1",
             values = UF.PORTRAIT_SHAPES, order = UF.PORTRAIT_SHAPE_ORDER,
@@ -2371,9 +2375,13 @@ local function framePage(id, label, desc, opts)
             hidden = function() return not ns.PowerBar.HasMana() end }
         extras[#extras + 1] = { type = "toggle", key = k("showResting"), label = "Resting",
             desc = "Zzz on your portrait ring while you rest in an inn or city.", disabled = shown }
+        extras[#extras + 1] = { type = "toggle", key = k("showCombat"), label = "Combat icon", since = "2.8.3",
+            desc = "Red crossed swords while you're in combat, in the resting Zzz's spot (they take its place during a fight). They move, size and layer with the Zzz.",
+            disabled = shown }
         extras[#extras + 1] = { type = "slider", key = k("restSize"), label = "Resting size", min = 0.5, max = 2, step = 0.05, unit = "%",
             desc = "How big the resting Zzz is.", disabled = shown }
-        local restOff = function(get) return shown(get) or get(k("showResting")) == false end
+        -- The combat icon sits where the Zzz does, so the Zzz's spot and nudges stay open for it.
+        local restOff = function(get) return shown(get) or (get(k("showResting")) == false and get(k("showCombat")) ~= true) end
         extras[#extras + 1] = { type = "dropdown", key = k("restPos"), label = "Resting position", values = HOME_SPOTS,
             order = HOME_ORDER, desc = "Where the Zzz sits: with the portrait or name tab, or any spot on or around the frame. You can also drag it in Design mode.",
             disabled = restOff }
@@ -2545,6 +2553,9 @@ local function framePage(id, label, desc, opts)
     end
     groups[#groups + 1] = copyCard(id)
     return { id = id, label = label, desc = desc, groups = tabbed(groups), preview = preview,
+             resetAll = opts.portrait and function()
+                 if DaylightUI:Get("UnitFrames", k("npcFace")) ~= nil then DaylightUI:Set("UnitFrames", k("npcFace"), nil) end
+             end or nil,
              sample = function(parent) return ns.PageSample.New(id, parent) end }
 end
 
@@ -3243,7 +3254,7 @@ ns.OPTIONS = { pages = {
         } },
     } },
 
-    { id = "portraits", label = "Portrait Icons", desc = "What players and NPCs show in their portrait.",
+    { id = "portraits", label = "Portrait Icons", desc = "What players and NPCs show in portraits set to Icon.",
       resetAll = function() ns.IconGallery.Reset() end, groups = {
         { label = "Portrait icons", bare = true, items = { ns.IconGallery.Row } },
     } },

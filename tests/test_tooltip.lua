@@ -119,6 +119,43 @@ T.test("tooltip: the game's art is hidden under our shell, behind the text", fun
     T.truthy(Tip.Shell(ItemRefTooltip), "linked items too")
 end)
 
+-- Off until picked, so nobody's tooltip moves by itself.
+T.test("tooltip: in the Gamepad profile its spot can start in the bottom-right corner", function()
+    local Tip = login()
+    local function spot()
+        local p, _, rp, x, y = _G[Tip.ANCHOR_NAME]:GetPoint(1)
+        return p, rp, x, y
+    end
+    local p, rp, x, y = spot()
+    T.eq(p, "BOTTOMRIGHT"); T.eq(rp, "BOTTOMRIGHT"); T.eq(x, -100); T.eq(y, 100, "100 in for other profiles")
+    Tip = login(function() DaylightUIDB.profiles = nil end)
+    DaylightUI.DB.General().padFeatures = true
+    DaylightUI.Movers.Apply(Tip.MOVER_KEY)
+    stub.RunTimers()
+    p, rp, x, y = spot()
+    T.eq(x, -100); T.eq(y, 100, "where it was until it's turned on")
+    DaylightUI:Set("Tooltip", "padCorner", true)
+    stub.RunTimers()
+    p, rp, x, y = spot()
+    T.eq(p, "BOTTOMRIGHT"); T.eq(x, -20); T.eq(y, 20, "in the corner")
+    DaylightUI.DB.Positions()[Tip.MOVER_KEY] = { 0, 0 }
+    DaylightUI.Movers.Apply(Tip.MOVER_KEY)
+    stub.RunTimers()
+    T.eq((spot()), "CENTER", "a spot moved by hand wins")
+    DaylightUI.DB.Positions()[Tip.MOVER_KEY] = nil
+    DaylightUI:Set("Tooltip", "padCorner", false)
+    stub.RunTimers()
+    p, rp, x, y = spot()
+    T.eq(x, -100); T.eq(y, 100, "turned off: back")
+    DaylightUI:Set("Tooltip", "padCorner", true)
+    DaylightUI.DB.General().padFeatures = false
+    DaylightUI.Movers.Apply(Tip.MOVER_KEY)
+    stub.RunTimers()
+    p, rp, x, y = spot()
+    T.eq(x, -100, "never outside the Gamepad profile")
+    DaylightUI.DB.General().padFeatures = nil
+end)
+
 -- A quick fade in (Motion.FAST) as it shows; never in combat (fight info
 -- never waits), never with General's Motion off, never over a muted one.
 T.test("tooltip: fades in quickly as it shows, at once in combat or with motion off", function()
@@ -571,12 +608,11 @@ T.test("tooltip: Very simple's top line takes the place of the top border", func
     local _, rel, _, _, y = t:GetPoint(1)
     T.eq(rel, b.TOP, "the color lies where the top border was")
     T.eq(y or 0, 0)
+    -- Tinted, a one pixel corner curve beside the thicker line was a loose dot.
     local function corners(what)
-        local lo, hi = s.lightPair[1], s.lightPair[2]
-        local r1 = b.TOPLEFT:GetVertexColor()
-        local r2 = b.TOPRIGHT:GetVertexColor()
-        T.near(r1, lo[1], 1e-6, what .. ": the top left corner takes the line's start")
-        T.near(r2, hi[1], 1e-6, what .. ": the top right its end")
+        local side = b.LEFT:GetVertexColor()
+        T.near((b.TOPLEFT:GetVertexColor()), side, 1e-6, what .. ": the top left corner is plain border")
+        T.near((b.TOPRIGHT:GetVertexColor()), side, 1e-6, what .. ": the top right too")
     end
     corners("shown")
     -- A General change repaints every shell's colors, then the tooltip's.

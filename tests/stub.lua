@@ -1103,7 +1103,8 @@ function Widget:ClearDispelTypeTextures()
     self.__dispels, self.__dispel = nil, nil
 end
 function Widget:SetHitRectInsets(l, r, t, b) self.__hitRect = { l, r, t, b } end
-function Widget:RegisterForClicks(...) self.__clicks = { ... } end
+-- __clickTypes keeps the list: EnableMouse writes __clicks over it.
+function Widget:RegisterForClicks(...) self.__clicks = { ... }; self.__clickTypes = { ... } end
 function Widget:RegisterForDrag(...) self.__drag = { ... } end
 function Widget:SetUnit(u) self.__modelUnit = u end
 function Widget:SetCamDistanceScale(s) self.__camScale = s end
@@ -1486,6 +1487,7 @@ function Widget:GetStatusBarTexture()
     self.__fill = self.__fill or new("Texture", nil, self)
     return self.__fill
 end
+function Widget:SetSnapToPixelGrid(on) self.__snap = on and true or false end
 function Widget:SetMinMaxValues(lo, hi) self.__min, self.__max = lo, hi end
 -- The fill texture is sized by the value, so a secret value gives it secret
 -- anchoring: its width and height read back secret, as seen in game.
@@ -2308,10 +2310,10 @@ _G.InCombatLockdown = function() return stub.combat end
 _G.IsShiftKeyDown = function() return stub.shift == true end
 _G.IsControlKeyDown = function() return stub.ctrl == true end
 _G.IsAltKeyDown = function() return stub.alt == true end
--- The game's default modified clicks (Bindings.xml): CHATLINK is Shift, DRESSUP is
--- Ctrl, as a player who never changed them has.
+-- The game's default modified clicks (Bindings.xml): CHATLINK and COMPAREITEMS are
+-- Shift, DRESSUP is Ctrl, as a player who never changed them has.
 _G.IsModifiedClick = _G.IsModifiedClick or function(action)
-    if action == "CHATLINK" then return stub.shift == true end
+    if action == "CHATLINK" or action == "COMPAREITEMS" then return stub.shift == true end
     if action == "DRESSUP" then return stub.ctrl == true end
     return false
 end
@@ -3705,7 +3707,13 @@ _G.GetTotemInfo = function(slot)
     return true, "", 0, 0, 0, 1, spell
 end
 _G.C_SpellBook = _G.C_SpellBook or {}
-C_SpellBook.IsSpellKnown = function(id) return stub.knownSpells[id] == true end
+-- stub.knownPetSpells[id] = true: known in the pet's spellbook (bank 1) only, as
+-- the client answers for your pet's own spells.
+stub.knownPetSpells = {}
+C_SpellBook.IsSpellKnown = function(id, bank)
+    if bank == 1 then return stub.knownPetSpells[id] == true end
+    return stub.knownSpells[id] == true
+end
 _G.C_Spell = _G.C_Spell or {}
 -- stub.spells[id] = { name, desc } is what C_Spell says about a spell.
 C_Spell.GetSpellDescription = function(id) local s = stub.spells and stub.spells[id]; return s and s.desc or "" end
@@ -5262,7 +5270,7 @@ function stub.WrapSecrets()
     end
 end
 
-stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "ShellGlow.lua", "Palette.lua", "Tips.lua", "ItemStats.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxWave.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
+stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/zhTW.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "ShellGlow.lua", "Palette.lua", "Tips.lua", "ItemStats.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxWave.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Theme.lua",
                     "Options/Widgets.lua", "Options/SampleStrip.lua", "Options/Nav.lua", "Options/Results.lua", "Options/Panel.lua", "GameMenu.lua", "Installer.lua", "InstallerDraft.lua", "InstallerPages.lua", "InstallerCards.lua", "InstallerScreen.lua", "InstallerUI.lua", "InstallerChrome.lua", "InstallerSteps.lua", "InstallerPlugins.lua", "InstallerLooks.lua", "InstallerDuel.lua", "Welcome.lua", "Clashes.lua", "Profiles.lua", "Alts.lua", "Plugins.lua", "API.lua", "Donators.lua", "PatchNotes.lua", "PatchNotesUI.lua", "TestBox.lua", "Windows/Feel.lua", "Windows/Frame.lua", "Windows/Room.lua", "Windows/Follow.lua", "Windows/Swap.lua", "Windows/Parts.lua", "Windows/Side.lua", "Windows/Keys.lua", "Windows/Cast.lua", "Tour.lua" }
 stub.BUFFS_FILES = { "Core.lua", "Categories.lua", "Data.lua", "Classify.lua", "Auras.lua", "Spells.lua", "Layout.lua",
                      "Scan.lua", "Preview.lua", "Widgets.lua", "Bar.lua", "Feel.lua", "DebuffBar.lua", "Private.lua", "PreviewBar.lua", "ReminderData.lua", "ReminderRow.lua", "Reminder.lua", "ReminderSelf.lua", "ReminderItems.lua", "ReminderPicker.lua", "EdgeEditor.lua", "Commands.lua",

@@ -58,6 +58,7 @@ local function plain(v) return type(v) == "number" and not DUI.IsSecret(v) end
 
 local function homeOf(def, kind)
     if def.aside and def.aside[kind] then return Follow.aside end
+    if def.held[kind] then return Follow.aside end
     return Follow.hidden
 end
 
@@ -144,14 +145,18 @@ local function refit(frame, depth)
     end
 end
 
+local function realSize(def, kind, f)
+    if homeOf(def, kind) ~= Follow.aside then return end
+    refit(f, 1)
+    -- Again next frame, in case the client measures the labels at the new
+    -- scale only once it has laid the window out.
+    C_Timer.After(0, function() if f:GetParent() == UIParent then refit(f, 1) end end)
+end
+
 local function giveBack(def, kind, f)
     f:SetParent(UIParent)
-    if homeOf(def, kind) == Follow.aside then
-        refit(f, 1)
-        -- Again next frame, in case the client measures the labels at the new
-        -- scale only once it has laid the window out.
-        C_Timer.After(0, function() if f:GetParent() == UIParent then refit(f, 1) end end)
-    end
+    realSize(def, kind, f)
+    def.held[kind] = nil
     def.parked[kind] = nil
     if DUI.Pad then DUI.Pad.Remember(f) end
     restoreWidth(def, kind, f)
@@ -226,6 +231,26 @@ function Follow.Reclaim(def, kind)
     return true
 end
 
+-- Park an open window whose place is the hidden holder, without hiding it: it
+-- waits on the aside holder until it closes, then goes under the hidden one as
+-- usual. For a window whose OnHide ends its session (a talk with an NPC) that
+-- the player takes back from the game's look mid-session. Out of combat only.
+function Follow.Hold(def, kind)
+    local f = frameOf(def, kind)
+    if not (f and not def.parked[kind] and homeOf(def, kind) == Follow.hidden) then return false end
+    if InCombatLockdown() or not f:IsShown() then return false end
+    def.held[kind] = true
+    def.lent[kind] = nil
+    f:SetParent(Follow.aside)
+    def.parked[kind] = true
+    writeWidth(def, f, kind)
+    if def.onPark then DUI.SafeCall(def.onPark, kind, f, true) end
+    return true
+end
+
+-- Is this window waiting on the aside holder until it closes?
+function Follow.Held(def, kind) return def.held[kind] == true end
+
 -- Hand a parked, hidden window back for the fight about to start. Called from
 -- PLAYER_REGEN_DISABLED, where InCombatLockdown may already return true, so it
 -- doesn't check. A shown window stays parked until it closes.
@@ -296,6 +321,19 @@ end
 
 function Follow.Shown(def, kind) return def.shown[kind] == true end
 
+-- Another addon put a parked window back on the screen itself, so it's the game's
+-- again for now: its buttons and its place as they'd be if it was given back.
+local function taken(def, kind, f)
+    if f:GetParent() ~= UIParent or homeOf(def, kind) ~= Follow.aside then return end
+    if InCombatLockdown() then
+        DUI.AfterCombat(function() if Follow.Away(def, kind) then taken(def, kind, f) end end,
+            "follow:taken:" .. def.key .. kind)
+        return
+    end
+    realSize(def, kind, f)
+    if def.onPark then DUI.SafeCall(def.onPark, kind, f, false) end
+end
+
 -- Runs every frame while anything is followed.
 function Follow.Tick()
     for _, def in ipairs(list) do
@@ -308,12 +346,23 @@ function Follow.Tick()
             if on ~= (def.shown[kind] == true) then
                 def.shown[kind] = on
                 -- Another addon showing it as itself gets it at the game's width.
-                if away then restoreWidth(def, kind, f) elseif on then writeWidth(def, f, kind) end
+                if away then
+                    restoreWidth(def, kind, f)
+                    taken(def, kind, f)
+                elseif on then writeWidth(def, f, kind) end
                 if def.changed then DUI.SafeCall(def.changed, kind, on, away) end
+            end
+            -- A held window closed: under the hidden holder from here on. A
+            -- game window can't be moved in a fight, so there it waits.
+            if f and def.held[kind] and not f:IsShown() and not InCombatLockdown() then
+                def.held[kind] = nil
+                if def.parked[kind] and f:GetParent() == Follow.aside then f:SetParent(Follow.hidden) end
             end
             if on and DUI.Pad then DUI.Pad.KeepOff(f) end   -- keep gamepad focus off the hidden window
             -- Game windows are protected in combat, so pinning waits.
             if on and def.pin and not InCombatLockdown() then def.pin(kind, f) end
+            -- One another addon left on the screen has closed: parked again below.
+            if f and def.parked[kind] and not f:IsShown() and f:GetParent() == UIParent then def.parked[kind] = nil end
             if f and def.lent[kind] and not f:IsShown() then def.lent[kind] = nil end
             if f and not def.parked[kind] and not (def.leave and def.leave(kind)) then need = true end
         end
@@ -333,7 +382,7 @@ DUI.RegisterEvent("ADDON_LOADED", function()
 end)
 
 function Win.Follow(def)
-    def.parked, def.shown, def.lent, def.home = {}, {}, {}, {}
+    def.parked, def.shown, def.lent, def.home, def.held = {}, {}, {}, {}, {}
     -- Built once. Tick queues this every frame in combat while a window is
     -- unparked, and a fresh closure and string each time would be garbage.
     def.parkFn = function() park(def) end

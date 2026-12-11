@@ -1598,6 +1598,45 @@ T.test("chat: a link's compare can wait for Shift", function()
     _G.GameTooltip = nil
 end)
 
+T.test("chat: pressing or letting go of Shift over a link shows or hides its compare", function()
+    login()
+    local tip = fakeTooltip()
+    -- The game decides on the compare only while it draws the link.
+    local draws = 0
+    function tip:SetHyperlink(l)
+        self.link, draws = l, draws + 1
+        self.compared = IsModifiedClick("COMPAREITEMS")
+    end
+    stub.shift = false
+    callbacks["ChatFrame.OnHyperlinkEnter"](ChatFrame1, "item:19019:0")
+    T.eq(draws, 1); T.falsy(tip.compared, "no Shift: no compare")
+    stub.shift = true
+    stub.FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+    T.eq(draws, 2, "drawn again"); T.truthy(tip.compared, "Shift mid-hover: compare")
+    T.eq(tip.link, "item:19019:0"); T.eq(tip.owner, ChatFrame1)
+    T.truthy(tip:IsShown(), "still shown")
+    stub.FireEvent("MODIFIER_STATE_CHANGED", "LCTRL", 1)
+    T.eq(draws, 2, "another key: left alone")
+    stub.shift = false
+    stub.FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 0)
+    T.eq(draws, 3); T.falsy(tip.compared, "let go: compare gone")
+    callbacks["ChatFrame.OnHyperlinkLeave"](ChatFrame1)
+    stub.shift = true
+    stub.FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+    T.eq(draws, 3, "after leaving: nothing drawn")
+    stub.shift = false
+    -- Another tooltip took it over while the link was hovered.
+    callbacks["ChatFrame.OnHyperlinkEnter"](ChatFrame1, "item:1")
+    tip:SetOwner(UIParent)
+    stub.shift = true
+    stub.FireEvent("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
+    T.eq(draws, 4, "someone else's tooltip: not redrawn")
+    stub.shift = false
+    callbacks["ChatFrame.OnHyperlinkLeave"](ChatFrame1)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    _G.GameTooltip = nil
+end)
+
 T.test("chat: the hover delay waits, and leaving the link cancels it", function()
     login()
     local tip = fakeTooltip()
@@ -7710,6 +7749,45 @@ T.test("chat daylight: a tab's refill adds only the lines the box keeps", functi
     local texts = boxTexts(box)
     T.eq(texts[#texts], "line " .. (Box.MAX + Box.TRIM - 1), "the newest last")
     T.eq(texts[#texts - Box.MAX + 1], "line " .. Box.TRIM, "the oldest the box keeps")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The X sits on the tile's corner and takes the mouse there, so a middle-click
+-- on it closes the tile too, the same as a left click.
+T.test("chat whispers: a middle-click on a tile's X closes the tile", function()
+    daylight()
+    local CH = stub.chatModule
+    whisper("hi", "Thornwick")
+    stub.RunTimers()
+    local tile = shownTiles()[1]
+    fakeTooltip()
+    tile:GetScript("OnEnter")(tile)
+    runMotion(0.5)
+    local takes = {}
+    for _, kind in ipairs(tile.close.__clickTypes or {}) do takes[kind] = true end
+    T.truthy(takes.MiddleButtonUp, "the X takes a middle-click")
+    T.truthy(takes.LeftButtonUp, "and a left click, as before")
+    tile.close:Click("MiddleButton")
+    stub.RunTimers()
+    runMotion(1)
+    T.eq(#shownTiles(), 0, "gone")
+    T.truthy(CH.Talk.Get("w:Thornwick"), "still in the hub")
+    T.falsy(CH.Convo.Showing("w:Thornwick"), "its conversation didn't open")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The window X's reach (W.CloseReach) ran past the tile's top and left edges
+-- and over its letter. The tile's X is clickable only on its own box.
+T.test("chat whispers: a tile's X is clickable only on its own box", function()
+    daylight()
+    whisper("hi", "Thornwick")
+    stub.RunTimers()
+    local tile = shownTiles()[1]
+    T.deq(tile.close.__hitRect or { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, "no reach past the box")
+    local w, h = tile.close:GetSize()
+    T.eq(w, stub.chatModule.Tiles.CLOSE, "the box is Tiles.CLOSE wide")
+    T.eq(h, stub.chatModule.Tiles.CLOSE, "and high")
+    T.truthy(w < tile:GetWidth() / 2, "well inside the tile")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
