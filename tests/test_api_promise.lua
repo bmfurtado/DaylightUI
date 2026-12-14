@@ -43,6 +43,8 @@ local PROMISED = {
     "AuctionItem", "QuestItem",
     -- 1.32
     "Pop", "SlideIn",
+    -- 1.34
+    "Profiles", "ExportProfile", "ProfileChanges",
 }
 local VIEW = { "On", "RegisterMover", "RegisterFade", "RegisterTestPart", "RegisterCommand", "RegisterSkin", "AddOptionsGroup", "AttachCraftPane",
     "Paint", "Hook", "Wrap", "Unhook", "AddText", "AddDefaults", "AddDataText", "UpdateDataText", "AddDataPanel",
@@ -69,7 +71,9 @@ local VIEW = { "On", "RegisterMover", "RegisterFade", "RegisterTestPart", "Regis
     -- 1.28
     "HideIcon", "MoveIcon", "SetIcon", "AddClassIcons",
     -- 1.32
-    "Tween", "AddBarMotion" }
+    "Tween", "AddBarMotion",
+    -- 1.34
+    "AddProfile" }
 -- Internal only (DUI.APIReport), never on the public table.
 local INTERNAL = { "Made", "Unit", "Back", "Gone", "Occupant", "Styled", "Wants", "Event", "Row", "ListDone", "ListClear",
     "Holds", "Wake", "Shelf", "OnShow",
