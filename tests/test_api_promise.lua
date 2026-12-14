@@ -45,6 +45,8 @@ local PROMISED = {
     "Pop", "SlideIn",
     -- 1.34
     "Profiles", "ExportProfile", "ProfileChanges",
+    -- 1.35
+    "CopyText", "Confirm",
 }
 local VIEW = { "On", "RegisterMover", "RegisterFade", "RegisterTestPart", "RegisterCommand", "RegisterSkin", "AddOptionsGroup", "AttachCraftPane",
     "Paint", "Hook", "Wrap", "Unhook", "AddText", "AddDefaults", "AddDataText", "UpdateDataText", "AddDataPanel",
