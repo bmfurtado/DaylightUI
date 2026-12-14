@@ -60,7 +60,8 @@ function DUI.WithSource(src, fn, ...)
     return sourceDone(DUI.SafeReturn(fn, ...))
 end
 
-local FRAME_EVENTS = { FrameMade = true, FrameUnitChanged = true, FrameRemoved = true, FrameStyled = true }
+local FRAME_EVENTS = { FrameMade = true, FrameUnitChanged = true, FrameRemoved = true, FrameStyled = true,
+    FrameThreat = true }
 local PASSED_ON = { "StyleChanged", "SettingChanged", "TestModeChanged", "UnlockChanged", "Login",
     -- 1.7
     "AfkScreenShown", "AfkScreenHidden",
@@ -85,7 +86,7 @@ local OWN_EVENTS = { CraftShown = true, CraftHidden = true, CraftProfessionChang
     ProcShown = true, ProcRenewed = true, ProcHidden = true,
     -- The XP orbs' (1.17): amount, kind, x, y, known (XPOrbsLanded: amount).
     XPGained = true, XPOrbsLanded = true,
-    -- Profiles' (1.29): name, why, by (ProfileRenamed: old, new).
+    -- Profiles' (1.30): name, why (ProfileRenamed: old, new).
     ProfileChanging = true, ProfileRenamed = true }
 
 local lists = {} -- event -> array of listeners { fn, owner, event, dead }
@@ -134,6 +135,7 @@ function API.On(event, fn, owner)
     local e = { fn = fn, owner = str(owner), event = event }
     list[#list + 1] = e
     counts[event] = (counts[event] or 0) + 1
+    if event == "FrameThreat" and Report.ThreatNow then Report.ThreatNow(e) end
     if event == "FrameMade" then
         -- Replays every frame made before this listener was added (buttons are built
         -- at file load) with its current unit, to this listener only, real frames
@@ -323,6 +325,66 @@ function Report.Styled(kind, frame, isPreview)
     if isPreview then unit = (previews[kind] and previews[kind][frame]) or nil
     else unit = live[kind] and live[kind][frame] end
     fire("FrameStyled", kind, frame, unit, isPreview and true or false)
+end
+
+-- Threat and state on unit frames, party members and raid tiles (1.29), for a
+-- plugin that draws the frame's edge or body itself. In a block: this file is
+-- at Lua's limit of 200 locals.
+do
+    local function unitOf(kind, frame)
+        local l, p = live[kind], previews[kind]
+        return (l and l[frame]) or (p and p[frame]) or nil
+    end
+    -- frame -> the threat it shows now ("aggro", "warn"), kept whether or not
+    -- anyone listens so a listener added mid-fight hears it.
+    local shows = setmetatable({}, { __mode = "k" })
+    -- FrameThreat(kind, frame, unit, level): once per change. level is what
+    -- Daylight UI draws, after the frame's own Show threat switch, never the
+    -- secret "is tanking" answer a boss gives.
+    function Report.Threat(frame, level)
+        if type(level) ~= "string" then level = nil end
+        if shows[frame] == level then return end
+        shows[frame] = level
+        if (counts.FrameThreat or 0) == 0 then return end
+        local kind = Report.KindOf(frame)
+        if kind then fire("FrameThreat", kind, frame, unitOf(kind, frame), level) end
+    end
+    function Report.ThreatNow(e)
+        local todo = {}
+        for frame, level in pairs(shows) do todo[#todo + 1] = { frame, level } end
+        for _, t in ipairs(todo) do
+            if e.dead then break end
+            local kind = Report.KindOf(t[1])
+            if kind then DUI.SafeCallAs(e.owner or L["an addon"], e.fn, kind, t[1], unitOf(kind, t[1]), t[2]) end
+        end
+    end
+
+    -- API.FrameState(frame): "dead", "ghost", "offline" or nil, as the frame drew it.
+    local stateOf = {}
+    function Report.State(kind, fn) stateOf[kind] = fn end
+    function API.FrameState(frame)
+        if type(frame) ~= "table" then return nil end
+        local kind = Report.KindOf(frame)
+        local get = kind and stateOf[kind]
+        if not get then return nil end
+        local state = get(frame)
+        return type(state) == "string" and state or nil
+    end
+
+    -- API.FrameReach(frame): how far the frame's pieces can reach past it.
+    local reachOf = {}
+    function Report.Reach(kind, fn) reachOf[kind] = fn end
+    function API.FrameReach(frame)
+        if type(frame) ~= "table" then return nil end
+        local kind = Report.KindOf(frame)
+        local get = kind and reachOf[kind]
+        if not get then return nil end
+        -- SafeCall says only whether it worked, so the numbers come out by hand.
+        local up, down, left, right
+        DUI.SafeCall(function() up, down, left, right = get(frame) end)
+        if type(up) ~= "number" then return nil end
+        return up, down, left, right
+    end
 end
 
 -- A window's event (OWN_EVENTS only; just a table read when nobody listens).
@@ -2076,6 +2138,10 @@ end
 -- sizes = { player = { height, powerHeight, tabHeight }, party = { ..., spacing } }
 -- (missing ones are Daylight's). The plugin paints its own look on top through
 -- the parts (style, row, line) and Paint. Called again, it updates the style.
+-- 1.29: rowAlways = true keeps the row whatever the text settings, rowNumber =
+-- false leaves the health number on the bar, lineEnds = "square" gives the line
+-- straight ends, frames = { "party" } offers and stores the style for those
+-- frames only (never as the style for every frame).
 local frameStyles = {}
 local STYLE_FRAMES = { player = true, target = true, focus = true, party = true, arena = true }
 local STYLE_SIZES = { height = { 6, 120 }, powerHeight = { 1, 40 }, tabHeight = { 6, 40 }, spacing = { 0, 200 } }
@@ -2085,9 +2151,17 @@ function View.AddFrameStyle(v, key, spec)
         chat(L["%s: a frame style needs a key and a label."], v.name)
         return false
     end
+    local frames
+    if type(spec.frames) == "table" then
+        frames = {}
+        for _, frame in ipairs(spec.frames) do
+            if STYLE_FRAMES[frame] then frames[frame] = true
+            else chat(L["%s: a frame style can be for player, target, focus, party or arena, not %s."], v.name, tostring(frame)) end
+        end
+    end
     local sizes = {}
     for frame, t in pairs(type(spec.sizes) == "table" and spec.sizes or {}) do
-        if STYLE_FRAMES[frame] and type(t) == "table" then
+        if STYLE_FRAMES[frame] and (not frames or frames[frame]) and type(t) == "table" then
             local own = {}
             for k, range in pairs(STYLE_SIZES) do
                 local n = t[k]
@@ -2107,6 +2181,8 @@ function View.AddFrameStyle(v, key, spec)
     end
     entry.label, entry.desc = spec.label, str(spec.desc) and spec.desc or nil
     entry.row, entry.line, entry.ring, entry.sizes = spec.row == true, spec.line == true, ring, sizes
+    entry.rowAlways, entry.rowNumber = spec.rowAlways == true or nil, spec.rowNumber ~= false
+    entry.lineEnds, entry.frames = spec.lineEnds == "square" and "square" or nil, frames
     DUI.Fire("FrameStylesChanged")
     return true
 end
@@ -3519,14 +3595,14 @@ function View.UsePack(v, name)
     return DUI.SafeCallAs(v.name, P.Choose, P.CurrentSlot(), got) == true
 end
 
--- Profiles (1.29): the saved profiles as the export text the Profiles page
--- makes, for a plugin that keeps, compares or puts back copies of them.
--- Events ProfileChanging (name, why, by) and ProfileRenamed (old, new) come
+-- Profiles (1.30): the saved profiles as the export text the Profiles page
+-- makes, for a plugin that keeps, compares or adds back copies of them.
+-- Events ProfileChanging (name, why) and ProfileRenamed (old, new) come
 -- from Profiles.lua. In a block of its own: this file is at Lua's limit of
 -- 200 locals.
 do
 
-API.PROFILE_NAME_MAX = DUI.Profiles and DUI.Profiles.MAX_NAME or 32
+API.PROFILE_NAME_MAX = DUI.Profiles.MAX_NAME
 
 local function profilesReady()
     local P = DUI.Profiles
@@ -3593,28 +3669,18 @@ local function sharedFor(text)
     return shared, P
 end
 
--- Puts an export over the saved profile `name`, whole (Profiles.Restore),
--- making the profile when there's none of that name. Returns true and
--- "new", "reload" (it's the one in use: Daylight UI asks to reload),
--- "layout" (another profile's own Edit Mode layout was kept) or nothing; or
--- false and a reason. Not in a fight.
-function View.RestoreProfile(v, name, text)
-    if not str(name) then return false, L["give it a name"] end
-    local shared, P = sharedFor(text)
-    if not shared then return false, P end
-    local done, what
-    local ok = DUI.SafeCallAs(v.name, function() done, what = P.Restore(name, shared, v.name) end)
-    if ok == false then return false, L["Daylight UI couldn't put it back"] end
-    if not done then return false, what end
-    API.RefreshOptions()
-    return true, what
-end
-
 -- A new profile from an export, beside the others. Returns its name (tidied),
 -- or nil and a reason (the name is taken, too long...). Not in a fight.
 function View.AddProfile(v, name, text)
     local shared, P = sharedFor(text)
     if not shared then return nil, P end
+    -- A character that hasn't finished the setup guide runs on a stand-in
+    -- that CheckName lets a new profile take the name of: that would replace
+    -- the settings in use.
+    local DB = DUI.DB
+    if type(name) == "string" and DB.Unsaved() and string.lower(strtrim(name)) == string.lower(DB.ActiveName()) then
+        return nil, string.format(L["there's a profile called %s already"], DB.ActiveName())
+    end
     local made, why
     local ok = DUI.SafeCallAs(v.name, function() made, why = P.Create(name, (P.Fit(shared))) end)
     if ok == false then return nil, L["Daylight UI couldn't make it"] end
@@ -3623,22 +3689,28 @@ function View.AddProfile(v, name, text)
     return made
 end
 
--- Daylight UI's box for text to copy out (1.29): selected and read-only, with
--- a title and a line saying what it is. Long text with no spaces (an export)
+end -- Profiles (1.30)
+
+-- Daylight UI's copy box and two-click buttons (1.31), for any plugin. In a
+-- block of its own: this file is at Lua's limit of 200 locals.
+do
+
+-- Daylight UI's box for text to copy out: selected and read-only, with a
+-- title and a line saying what it is. Long text with no spaces (an export)
 -- is wrapped to the box. False before login or in a fight.
 function API.CopyText(title, hint, text)
-    local P = profilesReady()
-    if not P or InCombatLockdown() then return false end
+    local P = DUI.Profiles
+    if type(P) ~= "table" or not DUI.loggedIn or InCombatLockdown() then return false end
     if type(text) ~= "string" then return false end
     return DUI.SafeCall(function()
         P.ShowText(str(title) or "", str(hint) or "", string.find(text, "%s") and text or P.Wrap(text))
     end) ~= false
 end
 
--- A button that asks for a second click (1.29), as Daylight UI's own deletes
--- do: "Click again" for a few seconds, then back. label is its words (text,
--- or a function giving them); onConfirm runs on the second click. Call it
--- again on a reused button to give it other words and another action. Only
+-- A button that asks for a second click, as Daylight UI's own deletes do:
+-- "Click again" for a few seconds, then back. label is its words (text, or a
+-- function giving them); onConfirm runs on the second click. Call it again
+-- on a reused button to give it other words and another action. Only
 -- buttons made by API.Button take it.
 function API.Confirm(button, label, onConfirm)
     if type(button) ~= "table" or type(button.Paint) ~= "function" or type(button.text) ~= "table" then return false end
@@ -3647,7 +3719,7 @@ function API.Confirm(button, label, onConfirm)
     return true
 end
 
-end -- Profiles (1.29)
+end -- Copy box and two-click buttons (1.31)
 
 -- Daylight UI's bar animations (Flow, Tide, Comet...) on a plugin's own
 -- StatusBar (1.23). kind = "health", "power", "cast" or "swing"; style = one
@@ -4110,7 +4182,11 @@ local function rebuild(rec)
             -- unchanged, never blamed on the wrap around it.
             local function once(...)
                 ran = true
+                -- Counted so a call the wrap only passes along isn't taken for the plugin's own.
+                local P = DUI.Plugins
+                P.passing = P.passing + 1
                 local r = pk(pcall(inner, ...))
+                P.passing = P.passing - 1
                 if not r[1] then
                     failed, err = true, r[2]
                     error(r[2], 0)

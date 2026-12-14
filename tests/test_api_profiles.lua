@@ -1,8 +1,9 @@
 local stub = require("stub")
 
--- The API's profile calls (1.29): a plugin lists the saved profiles, takes
+-- The API's profile calls (1.30): a plugin lists the saved profiles, takes
 -- them as export text, sees what two exports differ in, hears before one is
--- replaced, and puts an export back over a profile or beside the others.
+-- replaced, and adds an export back as a new profile beside the others. It
+-- never replaces or deletes a saved one (test_plugins covers that refusal).
 -- The game's encoder is faked with a store behind a token, as in test_profiles.
 
 local function fakeEncoding()
@@ -72,9 +73,8 @@ T.test("api profiles: nothing to list or export before login", function()
     T.isnil(text)
     T.eq(type(why), "string", "said why")
     T.isnil((API.ProfileChanges("!DUI1_a", "!DUI1_b")))
-    T.eq(API.For("Keeper").RestoreProfile("Any", "!DUI1_a"), false)
+    T.isnil(API.For("Keeper").RestoreProfile, "no call puts an export over a profile")
     T.isnil((API.For("Keeper").AddProfile("Any", "!DUI1_a")))
-    T.eq(API.CopyText("Title", "Hint", "text"), false)
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -181,34 +181,31 @@ T.test("api profiles: the screen, a window's worked-out center and an empty part
 end)
 
 T.test("api profiles: ProfileChanging comes before each replace, while the old one still exports", function()
-    local DUI, API, me = login()
+    local DUI, API = login()
     local P, name = DUI.Profiles, DUI.Profiles.Current()
     local heard = {}
-    API.On("ProfileChanging", function(profile, why, by)
+    API.On("ProfileChanging", function(profile, why, extra)
         local old = P.Decode(API.ExportProfile(profile))
-        heard[#heard + 1] = { profile, why, by, old.general.borderPx }
+        heard[#heard + 1] = { profile, why, old.general.borderPx }
+        T.isnil(extra, "name and why, nothing more")
     end, "Keeper")
     DUI:Set("general", "borderPx", 3)
     local three = API.ExportProfile()
     DUI:Set("general", "borderPx", 5)
     stub.Dismiss()
     P.ImportInto(P.Decode(three), { general = true })
-    T.deq(heard[1], { name, "import", nil, 5 }, "the import box's Into: as it was before")
+    T.deq(heard[1], { name, "import", 5 }, "the import box's Into: as it was before")
     T.eq(DUI:Get("general", "borderPx"), 3)
-
-    DUI:Set("general", "borderPx", 7)
-    T.eq(me.RestoreProfile(name, three), true)
-    T.deq(heard[2], { name, "restore", "Keeper", 7 }, "a plugin's restore names the plugin")
 
     P.Create("Spare")
     T.truthy(P.Delete("Spare"))
-    T.eq(heard[3][1], "Spare")
-    T.eq(heard[3][2], "delete", "a delete, while it can still be exported")
-    T.eq(heard[3][4], 3)
+    T.eq(heard[2][1], "Spare")
+    T.eq(heard[2][2], "delete", "a delete, while it can still be exported")
+    T.eq(heard[2][3], 3)
 
     P.Replace(name, P.Build(nil))
-    T.eq(heard[4][2], "change", "anything else is a change")
-    T.eq(#heard, 4, "and nothing more: making a profile replaces none")
+    T.eq(heard[3][2], "change", "anything else is a change")
+    T.eq(#heard, 3, "and nothing more: making a profile replaces none")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
@@ -226,17 +223,73 @@ T.test("api profiles: a reset and the setup guide say so too", function()
 end)
 
 T.test("api profiles: a listener that errors doesn't stop the change", function()
-    local DUI, API, me = login()
-    local name = DUI.Profiles.Current()
+    local DUI, API = login()
+    local P = DUI.Profiles
     DUI:Set("general", "borderPx", 3)
     local three = API.ExportProfile()
     DUI:Set("general", "borderPx", 5)
     API.On("ProfileChanging", function() error("keeper broke") end, "Keeper")
     stub.Dismiss()
-    T.eq(me.RestoreProfile(name, three), true)
-    T.eq(DUI:Get("general", "borderPx"), 3, "put back all the same")
+    P.ImportInto(P.Decode(three), { general = true })
+    T.eq(DUI:Get("general", "borderPx"), 3, "imported all the same")
     T.eq(#stub.errors, 1, "reported once")
     T.truthy(string.find(stub.errors[1], "Keeper", 1, true), "under the plugin's name")
+end)
+
+-- What a backup plugin does: before the player's own import, delete or reset,
+-- keep the profile as it was by adding it beside the others.
+T.test("api profiles: a ProfileChanging listener can add a profile, and the change still goes through", function()
+    local DUI, API, me = login()
+    local P, name = DUI.Profiles, DUI.Profiles.Current()
+    local data = DUI.DB.Root().profileData
+    local made, heard = {}, 0
+    API.On("ProfileChanging", function(profile, why)
+        heard = heard + 1
+        local text = API.ExportProfile(profile)
+        made[#made + 1] = { me.AddProfile(profile .. " (" .. why .. ")", text) }
+    end, "Keeper")
+    DUI:Set("general", "borderPx", 3)
+    local three = API.ExportProfile()
+    DUI:Set("general", "borderPx", 5)
+    local active = DUI.DB.Active()
+    stub.Dismiss()
+    P.ImportInto(P.Decode(three), { general = true })
+    T.eq(made[1][1], name .. " (import)", "added, under the name it was saved as")
+    T.eq(data[made[1][1]].general.borderPx, 5, "holding the profile as it was before the import")
+    T.eq(DUI:Get("general", "borderPx"), 3, "and the import went through")
+    T.eq(DUI.DB.Active(), active, "into the profile in use, still the same table")
+    T.eq(P.Current(), name, "nobody was switched to the new one")
+    T.eq(heard, 1, "adding a profile doesn't itself announce a change")
+
+    P.Create("Spare")
+    data.Spare.general.borderPx = 7
+    T.truthy(P.Delete("Spare"), "a delete goes through")
+    T.isnil(data.Spare)
+    T.eq(made[2][1], "Spare (delete)")
+    T.eq(data["Spare (delete)"].general.borderPx, 7, "the deleted one kept beside the others")
+
+    T.truthy(P.ResetPreset(name), "and a reset")
+    T.eq(made[3][1], name .. " (reset)")
+    T.eq(data[made[3][1]].general.borderPx, 3)
+    T.eq(heard, 3)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("api profiles: a listener's add that's refused doesn't stop the change", function()
+    local DUI, API, me = login()
+    local P = DUI.Profiles
+    local data = DUI.DB.Root().profileData
+    local got = {}
+    API.On("ProfileChanging", function(profile)
+        -- Its own name is still taken while it's being deleted.
+        got = { me.AddProfile(profile, API.ExportProfile(profile)) }
+    end, "Keeper")
+    P.Create("Spare")
+    T.truthy(P.Delete("Spare"))
+    T.isnil(got[1])
+    T.eq(type(got[2]), "string", "said why")
+    T.isnil(data.Spare, "deleted all the same")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("api profiles: ProfileRenamed follows a rename that happened", function()
@@ -254,133 +307,6 @@ T.test("api profiles: ProfileRenamed follows a rename that happened", function()
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
-T.test("api profiles: restoring over the profile in use brings it back whole and asks to reload", function()
-    local DUI, API, me = login()
-    local P, name = DUI.Profiles, DUI.Profiles.Current()
-    local mods = DUI.DB.Active().modules
-    DUI:Set("general", "borderPx", 3)
-    DUI:Set("UnitFrames", "swing.height", 30)
-    DUI.DB.Positions()["unitframes.player"] = { 10, 20 }
-    mods.Book.spot = { 100, 200 }
-    local text = API.ExportProfile()
-    DUI:Set("general", "borderPx", 5)
-    DUI:Set("general", "softness", 0.9)
-    DUI:Set("UnitFrames", "swing.height", 12)
-    DUI.DB.Positions()["unitframes.player"] = { -50, -60 }
-    DUI.DB.Active().modules.Book.spot = { 7, 8 }
-    DUI.DB.Root().profileData[name].fromPack = { id = "x", name = "y", version = 1 }
-    stub.Dismiss()
-    local before = #P.Names()
-    local ok, what = me.RestoreProfile(name, text)
-    T.eq(ok, true)
-    T.eq(what, "reload", "it's the one in use")
-    T.eq(#P.Names(), before, "no new profile")
-    T.eq(DUI:Get("general", "borderPx"), 3)
-    T.eq(DUI:Get("general", "softness"), DUI.DB.GENERAL_DEFAULTS.softness, "a setting changed since is back at what the export had")
-    T.eq(DUI:Get("UnitFrames", "swing.height"), 30)
-    T.deq(DUI.DB.Positions()["unitframes.player"], { 10, 20 })
-    T.eq(DUI.DB.Active().modules.Book.spot[1], 7, "what an export leaves out stays yours")
-    T.eq(DUI.DB.Root().profileData[name].fromPack.id, "x", "and what the profile carries besides its settings")
-    -- Changes made before the reload go into the restored profile.
-    DUI:Set("UnitFrames", "swing.height", 31)
-    T.eq(DUI.DB.Root().profileData[name].modules.UnitFrames.swing.height, 31)
-    DUI.Installer.Done()
-    T.eq(stub.Asked(), "profileReload", "asked to reload")
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: restoring the one in use puts its Edit Mode layout back too", function()
-    local DUI, API, me = login()
-    local P, name = DUI.Profiles, DUI.Profiles.Current()
-    local shared = P.Snapshot(name)
-    shared.layout = "LAYOUT-ONE"
-    local text = P.Encode(shared)
-    local wrote = {}
-    local replace = DUI.EditMode.Replace
-    DUI.EditMode.Replace = function(layout, profile) wrote[#wrote + 1] = { layout, profile } return true end
-    stub.Dismiss()
-    T.eq(me.RestoreProfile(name, text), true)
-    stub.RunTimers()
-    T.deq(wrote, { { "LAYOUT-ONE", name } }, "written under the profile's name")
-    DUI.EditMode.Replace = function() return false, "the game said no" end
-    T.eq(me.RestoreProfile(name, text), true, "the settings are back either way")
-    stub.RunTimers()
-    local said = false
-    for _, m in ipairs(stub.chat) do
-        if string.find(tostring(m), "the game said no", 1, true) then said = true end
-    end
-    T.truthy(said, "a layout the game refuses is one line in chat, never an error")
-    DUI.EditMode.Replace = replace
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: restoring over another profile leaves the one in use alone", function()
-    local DUI, API, me = login()
-    local P, name = DUI.Profiles, DUI.Profiles.Current()
-    DUI:Set("general", "borderPx", 3)
-    P.Create("Healer")
-    local healer = API.ExportProfile("Healer")
-    local data = DUI.DB.Root().profileData
-    data.Healer.general.borderPx = 9
-    DUI:Set("general", "borderPx", 5)
-    stub.Dismiss()
-    local ok, what = me.RestoreProfile("Healer", healer)
-    T.eq(ok, true)
-    T.isnil(what, "nothing else to say")
-    T.eq(data.Healer.general.borderPx, 3, "back in that profile")
-    T.eq(DUI:Get("general", "borderPx"), 5, "the one in use untouched")
-    T.eq(P.Current(), name)
-    T.isnil(stub.Asked(), "no reload to ask for")
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: another profile keeps the Edit Mode layout it has, and takes one along when it has none", function()
-    local DUI, API, me = login()
-    local P = DUI.Profiles
-    P.Create("Healer")
-    local data = DUI.DB.Root().profileData
-    local shared = P.Snapshot("Healer")
-    shared.layout = "LAYOUT-ONE"
-    local text = P.Encode(shared)
-    local exists, replace = DUI.EditMode.Exists, DUI.EditMode.Replace
-    local wrote = 0
-    DUI.EditMode.Replace = function() wrote = wrote + 1 return true end
-    -- It has a layout of its own in the game: that one stays.
-    DUI.EditMode.Exists = function(profile) return profile == "Healer" end
-    data.Healer.pendingLayout = nil
-    local ok, what = me.RestoreProfile("Healer", text)
-    T.eq(ok, true)
-    T.eq(what, "layout", "said its layout was kept")
-    T.isnil(data.Healer.pendingLayout, "nothing waiting to overwrite it")
-    -- No layout in the game yet: the export's waits for when the profile is first used.
-    DUI.EditMode.Exists = function() return false end
-    ok, what = me.RestoreProfile("Healer", text)
-    T.eq(ok, true)
-    T.isnil(what)
-    T.eq(data.Healer.pendingLayout, "LAYOUT-ONE")
-    stub.RunTimers()
-    T.eq(wrote, 0, "never written: that would make it this character's layout")
-    DUI.EditMode.Exists, DUI.EditMode.Replace = exists, replace
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: restoring a profile that's gone makes it again", function()
-    local DUI, API, me = login()
-    local P = DUI.Profiles
-    DUI:Set("general", "borderPx", 3)
-    P.Create("Healer")
-    local text = API.ExportProfile("Healer")
-    T.truthy(P.Delete("Healer"))
-    local heard = 0
-    API.On("ProfileChanging", function() heard = heard + 1 end, "Keeper")
-    local ok, what = me.RestoreProfile("Healer", text)
-    T.eq(ok, true)
-    T.eq(what, "new")
-    T.eq(DUI.DB.Root().profileData.Healer.general.borderPx, 3)
-    T.eq(heard, 0, "nothing was replaced")
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
 T.test("api profiles: a new profile from an export, beside the others", function()
     local DUI, API, me = login()
     local P, name = DUI.Profiles, DUI.Profiles.Current()
@@ -388,189 +314,113 @@ T.test("api profiles: a new profile from an export, beside the others", function
     local text = API.ExportProfile()
     DUI:Set("general", "borderPx", 5)
     local made = me.AddProfile("  Before the raid ", text)
-    T.eq(made, "Before the raid", "its name, tidied")
+    T.eq(made, "Before the raid", "the name it was saved under, tidied")
     T.eq(DUI.DB.Root().profileData[made].general.borderPx, 3)
     T.eq(DUI:Get("general", "borderPx"), 5, "the one in use untouched")
-    T.eq(P.Current(), name)
-    local again, why = me.AddProfile("before the RAID", text)
-    T.isnil(again)
-    T.truthy(string.find(why, "Before the raid", 1, true), "the name is taken, whatever the case")
-    again, why = me.AddProfile(string.rep("x", API.PROFILE_NAME_MAX + 1), text)
+    T.eq(P.Current(), name, "and still the one in use")
+    T.truthy(#P.Names() == 2, "listed beside the others")
+    local again, why = me.AddProfile(string.rep("x", API.PROFILE_NAME_MAX + 1), text)
     T.isnil(again)
     T.eq(type(why), "string", "too long")
     T.truthy(me.AddProfile(string.rep("x", API.PROFILE_NAME_MAX), text), "the longest name allowed")
     T.isnil((me.AddProfile("", text)))
+    T.isnil((me.AddProfile("   ", text)))
     T.isnil((me.AddProfile(nil, text)))
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("api profiles: a name that differs only in capitals from a saved one is taken", function()
+    local DUI, API, me = login()
+    local P = DUI.Profiles
+    local data = DUI.DB.Root().profileData
+    P.Create("Healer")
+    data.Healer.general.borderPx = 9
+    local text = API.ExportProfile()
+    local before = #P.Names()
+    for _, clash in ipairs({ "healer", "HEALER", " hEaLeR " }) do
+        local made, why = me.AddProfile(clash, text)
+        T.isnil(made, clash)
+        T.truthy(string.find(why, "Healer", 1, true), "names the profile it clashes with")
+    end
+    T.eq(data.Healer.general.borderPx, 9, "which is left as it was")
+    T.isnil(data.healer)
+    T.isnil(data.HEALER)
+    local active = P.Current()
+    T.isnil((me.AddProfile(string.upper(active), text)), "the one in use too")
+    T.eq(#P.Names(), before, "nothing added")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- Profiles saved by an older Daylight UI hold settings in shapes it has
+-- since upgraded (DB.UPGRADES); an export of one is upgraded as it's added.
+T.test("api profiles: an export from an older Daylight UI is upgraded as it's added", function()
+    local DUI, API, me = login()
+    local P = DUI.Profiles
+    local shared = P.Snapshot(P.Current())
+    shared.general = shared.general or {}
+    -- Before name styles, each element's last name was a switch.
+    shared.general.lastNames = { player = true, target = false }
+    local text = P.Encode(shared)
+    local made = me.AddProfile("From 2.0", text)
+    T.eq(made, "From 2.0")
+    local names = DUI.DB.Root().profileData[made].general.lastNames
+    T.eq(names.player, "full", "an old switch on is the full name")
+    T.eq(names.target, "first", "and off the first name")
+    T.eq(names.focus, "full", "a style it didn't have takes the default")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("api profiles: an export from another screen is fitted, as an import is", function()
     local DUI, API, me = login()
-    local P, name = DUI.Profiles, DUI.Profiles.Current()
     stub.SetScreen(1920, 1080, 768 / 1080)
     DUI.DB.Positions()["unitframes.player"] = { -300, -200 }
     local text = API.ExportProfile()
     stub.SetScreen(2560, 1440, 768 / 1440)
-    stub.Dismiss()
-    T.eq(me.RestoreProfile(name, text), true)
-    local p = DUI.DB.Root().profileData[name]
-    T.near(p.positions["unitframes.player"][1], -400, 1e-6, "as far from the middle, for the screen")
     local made = me.AddProfile("Fitted", text)
-    T.near(DUI.DB.Root().profileData[made].positions["unitframes.player"][1], -400, 1e-6)
+    T.near(DUI.DB.Root().profileData[made].positions["unitframes.player"][1], -400, 1e-6, "as far from the middle, for the screen")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("api profiles: text that isn't a profile is refused with why, and nothing changes", function()
     local DUI, API, me = login()
-    local P, name = DUI.Profiles, DUI.Profiles.Current()
-    DUI:Set("general", "borderPx", 5)
-    local heard = 0
-    API.On("ProfileChanging", function() heard = heard + 1 end, "Keeper")
+    local before = #DUI.Profiles.Names()
     for _, bad in ipairs({ "hello", "", "!DUI1_bxnope", false }) do
-        local ok, why = me.RestoreProfile(name, bad)
-        T.eq(ok, false, tostring(bad))
+        local made, why = me.AddProfile("New", bad)
+        T.isnil(made, tostring(bad))
         T.eq(type(why), "string", "said why")
-        local made
-        made, why = me.AddProfile("New", bad)
-        T.isnil(made)
-        T.eq(type(why), "string")
     end
-    T.eq(me.RestoreProfile("", API.ExportProfile()), false, "a profile needs a name")
-    T.eq(me.RestoreProfile(nil, API.ExportProfile()), false)
-    T.eq(DUI:Get("general", "borderPx"), 5)
-    T.eq(heard, 0)
     T.isnil(DUI.DB.Root().profileData.New)
+    T.eq(#DUI.Profiles.Names(), before)
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
-T.test("api profiles: no profile is replaced or made in a fight", function()
+T.test("api profiles: no profile is made in a fight", function()
     local DUI, API, me = login()
-    local name = DUI.Profiles.Current()
-    DUI:Set("general", "borderPx", 3)
     local text = API.ExportProfile()
-    DUI:Set("general", "borderPx", 5)
     stub.EnterCombat()
     T.truthy(API.ExportProfile(), "an export is only a read")
     T.deq(API.ProfileChanges(text, text), {})
-    local ok, why = me.RestoreProfile(name, text)
-    T.eq(ok, false)
+    local made, why = me.AddProfile("Mid fight", text)
+    T.isnil(made)
     T.eq(type(why), "string")
-    T.isnil((me.AddProfile("Mid fight", text)))
-    T.eq(API.CopyText("Title", "Hint", text), false)
-    T.eq(DUI:Get("general", "borderPx"), 5)
+    T.isnil(DUI.DB.Root().profileData["Mid fight"])
     stub.LeaveCombat()
-    stub.Dismiss()
-    T.eq(me.RestoreProfile(name, text), true, "afterwards it goes through")
+    T.eq(me.AddProfile("Mid fight", text), "Mid fight", "afterwards it goes through")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
-T.test("api profiles: a character still on its stand-in is sent to the setup guide", function()
+T.test("api profiles: a character still on its stand-in keeps it", function()
     local DUI, API, me = login()
     local name = DUI.Profiles.Current()
     local text = API.ExportProfile()
     local active = DUI.DB.Active()
     active.unsaved = true
-    local ok, why = me.RestoreProfile(name, text)
-    T.eq(ok, false)
-    T.truthy(string.find(why, "setup guide", 1, true))
+    local made, why = me.AddProfile(name, text)
+    T.isnil(made, "the stand-in's name isn't free")
+    T.eq(type(why), "string")
+    T.isnil((me.AddProfile(string.lower(name), text)), "in any case")
     T.eq(DUI.DB.Active(), active, "the settings in use are still the same table")
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: the copy box shows a plugin's text, an export wrapped to it", function()
-    local DUI, API = login()
-    local P = DUI.Profiles
-    local text = API.ExportProfile()
-    stub.Dismiss()
-    T.eq(API.CopyText("Backup of Main", "Ctrl+C to copy.", "two words"), true)
-    local box = _G.DaylightUIProfileBox
-    T.truthy(box:IsShown())
-    T.eq(box.edit:GetText(), "two words", "text with spaces as it is")
-    T.falsy(box.go:IsShown(), "nothing to import from here")
-    local long = string.rep("x", P.WRAP * 2 + 5)
-    T.eq(API.CopyText("Backup", "Hint", long), true)
-    T.eq(box.edit:GetText(), P.Wrap(long), "one long run is wrapped")
-    T.eq((string.gsub(box.edit:GetText(), "%s", "")), long, "and reads back the same")
-    T.eq(API.CopyText("Backup", "Hint", nil), false, "text is needed")
-    T.eq(API.CopyText(nil, nil, text), true, "a title and a hint aren't")
-    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
-end)
-
-T.test("api profiles: a confirm button acts on the second click only", function()
-    local DUI, API = login()
-    local parent = CreateFrame("Frame", nil, UIParent)
-    local b = API.Button(parent, "", 22)
-    local deleted, other = 0, 0
-    T.eq(API.Confirm(b, "Delete", function() deleted = deleted + 1 end), true)
-    T.eq(b.text:GetText(), "Delete")
-    local click = b:GetScript("OnClick")
-    click(b)
-    T.eq(deleted, 0, "the first click only asks")
-    T.eq(b.text:GetText(), "Click again")
-    stub.Advance(DUI.Widgets.CONFIRM_GAP + 0.1)
-    click(b)
-    T.eq(deleted, 1)
-    T.eq(b.text:GetText(), "Delete", "and it's a plain button again")
-    -- Left alone, it stops asking.
-    click(b)
-    stub.Advance(DUI.Widgets.CONFIRM + 0.1)
-    stub.RunTimers()
-    T.eq(b.text:GetText(), "Delete")
-    click(b)
-    T.eq(deleted, 1, "that click asked again")
-    -- A row reused for something else: other words, another action, not armed.
-    T.eq(API.Confirm(b, function() return "Remove" end, function() other = other + 1 end), true)
-    T.eq(b.text:GetText(), "Remove")
-    click(b)
-    stub.Advance(DUI.Widgets.CONFIRM_GAP + 0.1)
-    click(b)
-    T.eq(other, 1)
-    T.eq(deleted, 1)
-    -- An action that errors is reported, and the button still works.
-    API.Confirm(b, "Delete", function() error("plugin broke") end)
-    click(b)
-    stub.Advance(DUI.Widgets.CONFIRM_GAP + 0.1)
-    click(b)
-    T.eq(#stub.errors, 1)
-    T.eq(b.text:GetText(), "Delete")
-    T.eq(API.Confirm({}, "Delete", function() end), false, "only Daylight UI's buttons")
-    T.eq(API.Confirm(b, nil, function() end), false)
-    T.eq(API.Confirm(b, "Delete"), false)
-end)
-
-T.test("api profiles: a menu row can ask for a second click, and a row can keep its value outside the profile", function()
-    local DUI, API = login()
-    local W = DUI.Widgets
-    local parent = CreateFrame("Frame", nil, UIParent)
-    local owner = API.Button(parent, "Actions", 22)
-    local picked = {}
-    API.Menu(owner, { "restore", "copy" }, { restore = "Restore", copy = "Copy" }, nil,
-        function(key) picked[#picked + 1] = key end, 200, { confirm = { restore = true } })
-    local H = require("helpers")
-    local row = H.menuRowOf(W, "restore")
-    T.truthy(row, "the menu's row")
-    row:GetScript("OnClick")(row)
-    T.deq(picked, {}, "the first click only asks")
-    row = H.menuRowOf(W, "restore")
-    stub.Advance(W.CONFIRM_GAP + 0.1)
-    row:GetScript("OnClick")(row)
-    T.deq(picked, { "restore" })
-
-    -- An options row with its own get and set: the value never enters the profile.
-    DUI.RegisterPlugin("Keeper", {})
-    local kept = { hours = 24 }
-    DUI:RegisterModule("KeeperBits", { plugin = "Keeper", label = "Keeper", defaults = {},
-        options = { pages = { { id = "main", label = "Keeper", groups = { { label = "Schedule", items = {
-            { type = "slider", label = "Hours kept", min = 0, max = 72, step = 1,
-              get = function() return kept.hours end, set = function(v) kept.hours = v end,
-              default = function() return 24 end },
-        } } } } } } })
-    local page = DUI.Options.GetPage("KeeperBits.main")
-    T.truthy(page, "the plugin's page")
-    local item = page.groups[1].items[1]
-    T.eq(DUI.Options.Get(page, item), 24)
-    DUI.Options.Set(page, item, 12)
-    T.eq(kept.hours, 12, "written through set")
-    T.isnil(DUI.DB.Active().modules.KeeperBits and DUI.DB.Active().modules.KeeperBits.hours, "not in the profile")
+    T.eq(DUI.DB.Root().profileData[name], active)
+    T.truthy(me.AddProfile("Kept", text), "another name is fine")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)

@@ -952,6 +952,8 @@ end
 -- standard one, else the first one left. Its Edit Mode layout stays (Edit
 -- Mode can delete it).
 function Profiles.Delete(name)
+    local no = DUI.Plugins.KeepsProfiles()
+    if no then return false, no end
     local DB = DUI.DB
     if name == DB.ActiveName() then return false, L["it's the one in use; switch to another first"] end
     if type(data()[name]) ~= "table" then return false, string.format(L["there's no profile called %s"], tostring(name)) end
@@ -1372,12 +1374,14 @@ end
 -- Replaces a saved profile's contents in place (the active profile is this
 -- very table, and the caller reloads into it). Its module tables are new, so
 -- modules are pointed at them and a change made before that reload (prompt
--- answered with Later) isn't lost.
+-- answered with Later) isn't lost. Refused (false and why) for a plugin.
 -- why says what is replacing it, for plugins (Profiles.Changing).
-function Profiles.Replace(name, new, why, by)
+function Profiles.Replace(name, new, why)
+    local no = DUI.Plugins.KeepsProfiles()
+    if no then return false, no end
     local t = data()[name]
     if type(t) ~= "table" then return end
-    Profiles.Changing(name, why, by)
+    Profiles.Changing(name, why)
     for k in pairs(t) do t[k] = nil end
     for k, v in pairs(new) do t[k] = v end
     if name == DUI.DB.ActiveName() then DUI.DB.Repoint() end
@@ -1390,6 +1394,8 @@ end
 -- profile's name and, when its frames were fitted to this screen, the shapes
 -- from and to.
 function Profiles.ImportInto(shared, take)
+    local no = DUI.Plugins.KeepsProfiles()
+    if no then return nil, no end
     local name = Profiles.Current()
     local old = DUI.DB.Fill(data()[name])
     local from, to
@@ -1453,6 +1459,8 @@ end
 -- what sharing leaves out stays, and its Edit Mode layout is kept. The active
 -- profile asks to reload. Returns true, or false and a reason.
 function Profiles.UpdateFromPack(name)
+    local no = DUI.Plugins.KeepsProfiles()
+    if no then return false, no end
     local entry = Profiles.PackUpdate(name)
     if not entry then return false, L["there's nothing newer to bring in"] end
     local p = Profiles.PackProfile(entry)
@@ -1471,6 +1479,8 @@ end
 -- out stays, and its Edit Mode layout is kept. The active profile asks to
 -- reload. Returns true, or false and a reason.
 function Profiles.ResetPreset(name)
+    local no = DUI.Plugins.KeepsProfiles()
+    if no then return false, no end
     if not DUI.DB.Saved(name) then return false, string.format(L["there's no profile called %s"], tostring(name)) end
     local old = data()[name]
     local new, why = Profiles.ReadyData(name, DUI.DB.Fill(old))
@@ -1486,11 +1496,10 @@ end
 -- Tells plugins a saved profile is about to lose what it holds now (the API
 -- event ProfileChanging), while it can still be exported as it was. why:
 -- "import", "pack" (a pack's update), "reset" (a ready-made one put back),
--- "setup" (the setup guide's picks), "restore" (a plugin's
--- me.RestoreProfile, with its name as by), "delete", else "change".
-function Profiles.Changing(name, why, by)
+-- "setup" (the setup guide's picks), "delete", else "change".
+function Profiles.Changing(name, why)
     local R = DUI.APIReport
-    if R and R.Event then R.Event("ProfileChanging", name, why or "change", by) end
+    if R and R.Event then R.Event("ProfileChanging", name, why or "change") end
 end
 
 local function sameValue(a, b)
@@ -1549,56 +1558,6 @@ function Profiles.Changes(a, b)
     end
     if a.layout ~= b.layout then out[#out + 1] = { key = Profiles.LAYOUT, label = L["Edit Mode layout"] } end
     return out
-end
-
--- Puts a shared profile over the saved profile `name`, whole, fitted to this
--- screen like an import: its settings and frame positions replace the
--- profile's, and what sharing leaves out stays. A name with no saved profile
--- gets one made. by is the plugin asking (Profiles.Changing).
--- Its Edit Mode layout replaces the profile's own when the profile is the
--- one in use (after the fight, in one), and Daylight UI asks to reload.
--- Another profile keeps the Edit Mode layout it has: writing one makes it
--- this character's active layout. One with no layout yet takes the shared
--- one along for when it's first used.
--- Returns true and what else happened ("new": the profile was made;
--- "reload": it's the one in use; "layout": its own layout was kept though
--- the shared profile had one), or false and a reason.
-function Profiles.Restore(name, shared, by)
-    local DB = DUI.DB
-    local have = data()[name]
-    if type(have) ~= "table" or have.unsaved then
-        -- The stand-in a character runs on before the setup guide saved a profile.
-        if name == DB.ActiveName() then return false, L["finish the setup guide first"] end
-        local made, why = Profiles.Create(name, (Profiles.Fit(shared)))
-        if not made then return false, why end
-        return true, "new"
-    end
-    local old = DB.Fill(have)
-    local active = name == DB.ActiveName()
-    shared = Profiles.Fit(shared)
-    local new = Profiles.Build(shared, nil, old)
-    -- What the profile carries besides its settings stays, as on an import.
-    for k, v in pairs(old) do
-        if new[k] == nil and k ~= "pendingLayout" then new[k] = v end
-    end
-    local layout = type(shared.layout) == "string" and shared.layout or nil
-    local kept = false
-    if not layout or active or EditMode.Exists(name) then
-        new.pendingLayout = old.pendingLayout
-        kept = layout ~= nil and not active
-    end
-    Profiles.Replace(name, new, "restore", by)
-    if not active then return true, kept and "layout" or nil end
-    if layout then
-        DUI.AfterCombat(function()
-            local ok, why = EditMode.Replace(layout, name)
-            if not ok then
-                DUI.Print(string.format(L["Couldn't bring in its Edit Mode layout: %s."], tostring(why)))
-            end
-        end, "profile restore layout")
-    end
-    Profiles.AskReload()
-    return true, "reload"
 end
 
 -- Bringing action bar positions into a new profile

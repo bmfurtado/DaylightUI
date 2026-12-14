@@ -737,6 +737,35 @@ end
 -- Held right now, read from the key as the game does, so a missed release
 -- can't leave a trigger counted as held.
 local function held(side) return IsKeyDown(modKey(side)) == true end
+-- Whether a controller button is down, read off the controller's own state as
+-- of the last Pad.ReadState (one read serves every button asked about), or off
+-- the key where the client has no such state.
+local padIndex, padState = {}, nil
+function Pad.ReadState()
+    local G = C_GamePad
+    padState = type(G) == "table" and G.GetDeviceMappedState and G.GetDeviceMappedState() or nil
+end
+function Pad.Down(name)
+    local G = C_GamePad
+    if type(name) ~= "string" then return false end
+    if type(G) ~= "table" or not (G.GetDeviceMappedState and G.ButtonBindingToIndex) then return IsKeyDown(name) == true end
+    local buttons = type(padState) == "table" and padState.buttons
+    if type(buttons) ~= "table" then return IsKeyDown(name) == true end
+    local i = padIndex[name]
+    if not i then
+        i = G.ButtonBindingToIndex(name)
+        if type(i) ~= "number" or i < 0 then return IsKeyDown(name) == true end
+        i = i + 1
+        padIndex[name] = i
+    end
+    return buttons[i] == true
+end
+Pad.TriggerKey = modKey     -- "LT" or "RT" -> the key bound as that bar modifier
+-- side: "LT" or "RT".
+function Pad.TriggerHeld(side)
+    Pad.ReadState()
+    return Pad.Down(modKey(side))
+end
 
 local function bindHints()
     return {
@@ -1820,8 +1849,13 @@ Pad.Channels = channels
 -- link; the player's own way back into it (the D-pad, a click, Enter) focuses it.
 -- The boxes the game's insert serves before the chat (Mainline
 -- ChatFrameUtilOverrides.lua), each only while it has the keyboard.
+-- In a battleground's chat lockdown the chat box's focus reads back secret:
+-- counted as focused, so the game's own insert handles the link.
 local function focused(box)
-    return type(box) == "table" and type(box.HasFocus) == "function" and box:HasFocus() == true
+    if type(box) ~= "table" or type(box.HasFocus) ~= "function" then return false end
+    local f = box:HasFocus()
+    if DUI.IsSecret(f) then return true end
+    return f == true
 end
 local function gameBoxFocused()
     local P, C = _G.ProfessionsFrame, _G.CommunitiesFrame
