@@ -55,12 +55,12 @@ wrong" below).
 
 ```lua
 local API = DaylightUI.API
-print(API.major, API.minor)   -- 1, 28
+print(API.major, API.minor)   -- 1, 29
 ```
 
 - `minor` goes up when something is added. Old calls keep working.
 - `major` goes up only when something promised here changes or goes away.
-- Register as a plugin with the version you use: `needs = { 1, 28 }` for icon rows (`API.IconRows`, `API.Icons`, `me.HideIcon`, `me.MoveIcon`, `me.SetIcon`, 1.28) and class icons (`me.AddClassIcons`, 1.28), `{ 1, 27 }` for NPC portraits (`me.AddNpcPortraits`, 1.27), `{ 1, 26 }` for a chat drawn whole (`StandIn("chat")`, `API.ChatLines`, the tab calls, `API.ChatAction`, `me.ChatInput`, `me.ChatMenuButton`, `API.ChatChannel`), `me.OwnFonts`, Daylight UI's settings in your own window (`API.SettingRows`, `API.SettingInfo`, `API.GetDefault`, `API.IsDefault`, `me.SetSetting`, `me.ResetSetting`), each meter window's `path` and `SettingChanged`'s source (1.26), `{ 1, 25 }` for the meter and threat stand-ins, the meter's fights, windows, reports and breakdown data, `me.ClickCast`, `me.AuraRow` and your movers' size, reset and save (1.25), `{ 1, 24 }` for more stand-ins (raid, buffs, debuffs, the XP bar, the target's cast bar, combat text), `me.HideGameFrame`, `me.InstallerSeen` and `API.OpenImport` (1.24), `{ 1, 23 }` for stand-ins, chat tabs, the campfire, batch overrides, `me.Get`/`me.Set`, packs and bar animations (1.23), `{ 1, 22 }` for quest title slots, a mover's settings button, custom rows and page samples (1.22), `{ 1, 21 }` for themes (1.21), `{ 1, 20 }` for shell styles, window motions, accents and sound sets (1.20), `{ 1, 19 }` for Paint on Daylight UI's windows, the game's skinned windows, aura icons, chat, the info panel, data texts, the XP bar and combat text (1.19), `{ 1, 18 }` for the window kit's pieces and the Auction House's `Shown`, `Last` and `Request` (1.18), `{ 1, 17 }` for missing buffs and XP orbs (1.17), `{ 1, 16 }` for Proc Alerts (1.16), `{ 1, 15 }` for the Auction House prices (1.15), `{ 1, 14 }` for the Cooldown Manager's state and watchers (1.14), `{ 1, 13 }` for the loot roll cards (1.13), `{ 1, 12 }` for the rich tooltip pieces (1.12), `{ 1, 11 }` for quest menu rows (1.11), `{ 1, 10 }` for your own setup guide (1.10), `{ 1, 9 }` for glow styles (1.9), `{ 1, 8 }` for frame styles (1.8), `{ 1, 4 }` for Paint on nameplates and
+- Register as a plugin with the version you use: `needs = { 1, 29 }` for profiles (`API.Profiles`, `API.ExportProfile`, `API.ProfileChanges`, `me.RestoreProfile`, `me.AddProfile`), `API.CopyText`, `API.Confirm`, a menu row that asks twice and rows with their own `get` and `set` (1.29), `{ 1, 28 }` for icon rows (`API.IconRows`, `API.Icons`, `me.HideIcon`, `me.MoveIcon`, `me.SetIcon`, 1.28) and class icons (`me.AddClassIcons`, 1.28), `{ 1, 27 }` for NPC portraits (`me.AddNpcPortraits`, 1.27), `{ 1, 26 }` for a chat drawn whole (`StandIn("chat")`, `API.ChatLines`, the tab calls, `API.ChatAction`, `me.ChatInput`, `me.ChatMenuButton`, `API.ChatChannel`), `me.OwnFonts`, Daylight UI's settings in your own window (`API.SettingRows`, `API.SettingInfo`, `API.GetDefault`, `API.IsDefault`, `me.SetSetting`, `me.ResetSetting`), each meter window's `path` and `SettingChanged`'s source (1.26), `{ 1, 25 }` for the meter and threat stand-ins, the meter's fights, windows, reports and breakdown data, `me.ClickCast`, `me.AuraRow` and your movers' size, reset and save (1.25), `{ 1, 24 }` for more stand-ins (raid, buffs, debuffs, the XP bar, the target's cast bar, combat text), `me.HideGameFrame`, `me.InstallerSeen` and `API.OpenImport` (1.24), `{ 1, 23 }` for stand-ins, chat tabs, the campfire, batch overrides, `me.Get`/`me.Set`, packs and bar animations (1.23), `{ 1, 22 }` for quest title slots, a mover's settings button, custom rows and page samples (1.22), `{ 1, 21 }` for themes (1.21), `{ 1, 20 }` for shell styles, window motions, accents and sound sets (1.20), `{ 1, 19 }` for Paint on Daylight UI's windows, the game's skinned windows, aura icons, chat, the info panel, data texts, the XP bar and combat text (1.19), `{ 1, 18 }` for the window kit's pieces and the Auction House's `Shown`, `Last` and `Request` (1.18), `{ 1, 17 }` for missing buffs and XP orbs (1.17), `{ 1, 16 }` for Proc Alerts (1.16), `{ 1, 15 }` for the Auction House prices (1.15), `{ 1, 14 }` for the Cooldown Manager's state and watchers (1.14), `{ 1, 13 }` for the loot roll cards (1.13), `{ 1, 12 }` for the rich tooltip pieces (1.12), `{ 1, 11 }` for quest menu rows (1.11), `{ 1, 10 }` for your own setup guide (1.10), `{ 1, 9 }` for glow styles (1.9), `{ 1, 8 }` for frame styles (1.8), `{ 1, 4 }` for Paint on nameplates and
   their cast bars (1.4), `{ 1, 3 }` for Paint, hooks, texts and settings (1.3), `{ 1, 2 }` for the vendor's tiles, the profession window and font rows (1.2),
   `{ 1, 1 }` for the rest. If the player's Daylight UI is too old, or a different major, your plugin
   stays off with one line in chat instead of an error.
@@ -170,14 +170,16 @@ UI's own settings with `me.AddDefaults("UnitFrames", { neonGlow = 0.5 })`.
 | `API.Skin(frame, opts)` | The shell: shadow, rounded border, band, bevel, background. Call it again after resizing. `opts`: `window = true` (background follows the player's window opacity), `noBorder`, `noBackground`, `noBevel`, `bgAlpha`, `borderPx`. |
 | `API.Text(parent, size, justify)` | A font string in the player's font, outline and shadow. `size`: `"tiny"` `"small"` `"body"` `"head"` `"title"` (10/12/13/15/18). |
 | `API.Bar(parent)` | A status bar with the Daylight gradient fill. Set it like any `StatusBar`. |
-| `API.Button(parent, text, height)` | A button. Hovering traces its edge in the accent; click sound built in. |
+| `API.Button(parent, text, height)` | A button. Hovering traces its edge in the accent; click sound built in. `b.text` is its label's font string (`b.text:SetText("Unpin")`). |
+| `API.Confirm(button, label, onConfirm)` (1.29) | Makes an `API.Button` ask for a second click, as Daylight UI's own deletes do: it reads "Click again" for a few seconds, then goes back. `label` is its words (text, or a function giving them); `onConfirm` runs on the second click. Call it again on a reused button (a list's row) for other words and another action. It sets the button's `OnClick`. |
 | `API.MainButton(button, on)` (1.8) | Makes an `API.Button` your window's main action, like Daylight UI's Accept buttons: a lifted band, green text and lights moving round its edge in the glow style the player picked (they rest while the button is off, the player picked Off, or has motion off). `on = false` makes it plain again. One per window. |
 | `API.GlowStyles()` (1.9) | The glow styles a player can pick, yours and other plugins' included: a list of `{ key, label }`, Daylight UI's five first (`circle`, `comet`, `breathe`, `twinkle`, `shine`). |
 | `API.GlowAround(frame, on, opts)` (1.9) | Runs a glow style round any frame of yours. `opts`: `style` (a `GlowStyles` key; Circling when left out), `r, g, b` (one color, else the accent's two ends), `inset` (in from the edges, negative = outside), `thick` (a strip's width), `size` (a light's size). It eases in and out; the player's motion off keeps it away. `false` for something that isn't a frame. |
 | `API.Close(parent, onClick, size)` | The close X. |
 | `API.Switch(parent)` | An on/off switch. `sw.SetOn(true)`. |
 | `API.Input(parent, opts)` | A text or search box. `opts`: `search`, `hint`, `numeric`, `onChange = function(text) end`. |
-| `API.Menu(owner, keys, values, current, onPick, width, opts)` | A dropdown menu under `owner`. `keys` = the order, `values[key]` = the shown word, `onPick(key)`. `opts.atCursor = true` for a right-click menu. |
+| `API.Menu(owner, keys, values, current, onPick, width, opts)` | A dropdown menu under `owner`. `keys` = the order, `values[key]` = the shown word, `onPick(key)`. `opts.atCursor = true` for a right-click menu. Since 1.29 `opts.confirm = { [key] = true }` makes those rows ask "Click again" before `onPick` runs. |
+| `API.CopyText(title, hint, text)` (1.29) | Daylight UI's box for text to copy out: `text` selected and read-only under a `title` and one line of `hint`. One long run with no spaces (an export) is wrapped to the box. `false` before login or in a fight. |
 | `API.Tab(parent, text, opts)` (1.18) | A text tab: tan at rest, light on hover, the accent when picked, an underline that grows from the middle. `b.Pick(on)`, `b.SetOff(on)`, `b.FitWidth(pad, min)`. You size, place and set `OnClick`. |
 | `API.TabLook(button, store, text, opts)` (1.18) | The same look on a button of your own: `text` is its font string, `store` a table to keep it on (`nil` = the button). You call `s.Paint(over)` on hover and `s.Pick(on, animate)`. `opts.under` puts the line right under the text. |
 | `API.Link(parent, size, opts)` (1.18) | A text link: quiet text that turns the accent on hover as an underline grows. `b.SetLabel(text)` sizes it; set `OnClick`. |
@@ -798,6 +800,7 @@ Every row:
 | `min`, `max`, `step`, `unit` | Sliders. `unit`: `"px"`, `"%"` or `"x"`. |
 | `values` | Dropdowns: `{ key = "Shown word" }`. |
 | `func` | Buttons: runs on a click. |
+| `get`, `set` (1.29) | For a value you keep yourself, outside the player's profile (your own saved variables): a row with no `key` reads `get()` and writes `set(value)`. Give `default` as a function for its reset. |
 | `reload = true` | The change takes a `/reload`: the page says so. |
 | `build`, `update`, `height` | `custom` rows (1.22), below. |
 
@@ -1832,6 +1835,48 @@ stop; `unit` lets Tide react to its hits and heals.
 UI offers it everywhere as `"lsm:My Font"`, Override included. `API.ClientFont()` is the client's
 own font, which writes every language (Korean, Chinese, Russian): use it where your own font
 would show boxes.
+
+## Profiles (1.29)
+
+For a plugin that keeps copies of the player's profiles, compares them, or puts one back: a backup
+manager, a sync, a "what changed" view. Everything travels as the export text the Profiles page
+makes (`!DUI1_...`), so what you keep can also be pasted into the import box by hand.
+
+```lua
+local me = API.For("Keeper")
+local kept = {}                                   -- your own saved variables
+
+API.On("ProfileChanging", function(name, why)     -- before an import, a reset, a delete...
+    kept[name] = API.ExportProfile(name, kept[name]) or kept[name]
+end, "Keeper")
+
+-- later, from a button of yours:
+local ok, what = me.RestoreProfile("Healer", kept.Healer)
+```
+
+| Call | What it does |
+|---|---|
+| `API.Profiles()` | Every saved profile's name, in the Profiles page's order, and the name of the one in use. Empty before login. A character that hasn't finished the setup guide runs on a profile that isn't saved yet: its name comes second but isn't in the list. |
+| `API.ExportProfile(name, like)` | A saved profile (the one in use when not named) as export text, or `nil` and why. A profile's Edit Mode layout can't always be read: another character's own layout, or the game hasn't handed its layouts over yet. Pass your last export of it as `like` and the new one keeps that layout instead of having none. |
+| `API.ProfileChanges(old, new)` | The parts two exports differ in, a list of `{ key, label }` in the import box's order: `"general"` (Appearance), a module's name (`"UnitFrames"`), `"positions"` (Frame positions), `"layout"` (Edit Mode layout). An empty list: they hold the same. `nil` and why when one can't be read. Compare with this, never the texts themselves: an export also carries the screen it was made on and each window's center as worked out at that moment, which change without the profile changing. |
+| `me.RestoreProfile(name, text)` | Puts an export over the saved profile `name`, whole: its settings and frame positions replace the profile's, fitted to this screen as an import is. What an export leaves out (things learned as you play, a few window spots) stays as it is. Returns `true` and what else happened, or `false` and why. Not in a fight. |
+| `me.AddProfile(name, text)` | A new profile from an export, beside the others, chosen for nobody. Returns its name (tidied), or `nil` and why: the name is taken, empty or longer than `API.PROFILE_NAME_MAX`. Not in a fight. |
+
+What `me.RestoreProfile` returns after `true`:
+
+- `"reload"`: `name` is the profile in use. Its Edit Mode layout is replaced too, and Daylight UI
+  asks the player to reload, as after an import.
+- `"new"`: there was no saved profile of that name, so one was made.
+- `"layout"`: another profile was restored, and it kept the Edit Mode layout it has in the game
+  although the export carried one. Writing a layout makes it this character's active one, so that
+  only happens for the profile in use: restore again while on that profile to bring it back.
+- nothing: another profile, all of it. If it has no Edit Mode layout in the game yet, the export's
+  is used when the profile is first switched to.
+
+| Event | Arguments | When |
+|---|---|---|
+| `ProfileChanging` | name, why, by | A saved profile is about to be replaced or deleted. It still holds what it held: `API.ExportProfile(name)` in your handler gives it as it was. `why`: `"import"` (the import box, into the profile in use), `"reset"` (a ready-made one put back), `"pack"` (a pack's update), `"setup"` (the setup guide's picks), `"restore"` (a plugin's `me.RestoreProfile`, `by` is that plugin's name), `"delete"`, else `"change"`. Not sent for a new profile, or for settings changed one at a time (`SettingChanged`). |
+| `ProfileRenamed` | old, new | A profile has a new name. |
 
 ## A plugin of your own
 
