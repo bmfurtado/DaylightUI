@@ -41,6 +41,8 @@ local PROMISED = {
     "FrameState", "FrameReach",
     -- 1.30
     "Profiles", "ExportProfile", "ProfileChanges",
+    -- 1.31
+    "CopyText", "Confirm",
 }
 local VIEW = { "On", "RegisterMover", "RegisterFade", "RegisterTestPart", "RegisterCommand", "RegisterSkin", "AddOptionsGroup", "AttachCraftPane",
     "Paint", "Hook", "Wrap", "Unhook", "AddText", "AddDefaults", "AddDataText", "UpdateDataText", "AddDataPanel",

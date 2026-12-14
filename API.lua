@@ -3691,6 +3691,36 @@ end
 
 end -- Profiles (1.30)
 
+-- Daylight UI's copy box and two-click buttons (1.31), for any plugin. In a
+-- block of its own: this file is at Lua's limit of 200 locals.
+do
+
+-- Daylight UI's box for text to copy out: selected and read-only, with a
+-- title and a line saying what it is. Long text with no spaces (an export)
+-- is wrapped to the box. False before login or in a fight.
+function API.CopyText(title, hint, text)
+    local P = DUI.Profiles
+    if type(P) ~= "table" or not DUI.loggedIn or InCombatLockdown() then return false end
+    if type(text) ~= "string" then return false end
+    return DUI.SafeCall(function()
+        P.ShowText(str(title) or "", str(hint) or "", string.find(text, "%s") and text or P.Wrap(text))
+    end) ~= false
+end
+
+-- A button that asks for a second click, as Daylight UI's own deletes do:
+-- "Click again" for a few seconds, then back. label is its words (text, or a
+-- function giving them); onConfirm runs on the second click. Call it again
+-- on a reused button to give it other words and another action. Only
+-- buttons made by API.Button take it.
+function API.Confirm(button, label, onConfirm)
+    if type(button) ~= "table" or type(button.Paint) ~= "function" or type(button.text) ~= "table" then return false end
+    if not (type(label) == "string" or type(label) == "function") or type(onConfirm) ~= "function" then return false end
+    DUI.Widgets.Confirm(button, label, function() DUI.SafeCall(onConfirm) end)
+    return true
+end
+
+end -- Copy box and two-click buttons (1.31)
+
 -- Daylight UI's bar animations (Flow, Tide, Comet...) on a plugin's own
 -- StatusBar (1.23). kind = "health", "power", "cast" or "swing"; style = one
 -- of API.BarMotions()'s keys or "none"; unit = the unit it shows (Tide reacts
