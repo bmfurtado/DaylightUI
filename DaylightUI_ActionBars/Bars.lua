@@ -222,7 +222,7 @@ function Bars.RegisterFades(db)
     end
     for _, key in ipairs({ "bagBar", "microMenu" }) do
         local list = {}
-        DUI.Fade.Register{ key = "ActionBars." .. key, scope = "ActionBars", path = key .. "Fade", page = "ActionBars.bars",
+        DUI.Fade.Register{ key = "ActionBars." .. key, scope = "ActionBars", path = key .. "Fade", page = "ActionBars.menus",
             frames = function()
                 list[1] = ns.Hide.FadeFrame(db, key)
                 return list
@@ -231,7 +231,7 @@ function Bars.RegisterFades(db)
     -- The game's crossbar with its controller UI on. Only its alpha is set, which
     -- the client allows on its protected bars in a fight too.
     local pad = {}
-    DUI.Fade.Register{ key = "ActionBars.padBars", scope = "ActionBars", path = "padBarsFade", page = "ActionBars.bars",
+    DUI.Fade.Register{ key = "ActionBars.padBars", scope = "ActionBars", path = "padBarsFade", page = "ActionBars.controller",
         frames = function()
             local main = _G.GamepadMainActionBarFrame
             if not (type(main) == "table" and DUI.Pad.On()) then return NONE end
@@ -243,7 +243,7 @@ function Bars.RegisterFades(db)
     -- The Cooldown Manager layout.
     if ns.CdmRows then
         DUI.Fade.Register{ key = ns.CdmRows.FADE, scope = "ActionBars", path = "cdmFade",
-            page = "ActionBars.cdm.layout", frames = ns.CdmRows.FadeFrames, paint = ns.CdmRows.PaintFade }
+            page = "cdm.layout", frames = ns.CdmRows.FadeFrames, paint = ns.CdmRows.PaintFade }
     end
     -- The game's Request Stop / leave vehicle button. It has no fade of its own
     -- (it's there when you need it), but "Fade everything on a flight path"
@@ -479,7 +479,7 @@ function Bars.SettingChanged(mod, path) Bars.SettingsChanged(mod, { path or fals
 -- Several settings changed together (DUI.Batch): one layout and one refresh
 -- for all of them.
 function Bars.SettingsChanged(mod, paths)
-    local relayout, fx, micro = false, false, false
+    local relayout, fx, micro, look = false, false, false, #paths == 0
     for _, path in ipairs(paths) do
         if type(path) ~= "string" then path = nil end
         -- A bar's Show picked by hand: HideEmptyOld must leave it alone.
@@ -488,11 +488,13 @@ function Bars.SettingsChanged(mod, paths)
         if path and string.match(path, "^bars%.") then relayout = true end
         if not path or string.find(path, "^cdmBarFx") then fx = true end
         if not path or string.find(path, "^micro") then micro = true end
+        -- The controller bars take their own settings (PadBars.lua).
+        if not path or not string.find(path, "^padBars%.") then look = true end
     end
     if relayout then Bars.Relayout() end
     if fx then DUI.BarFx.Refresh() end
     if mod.db.skinMenus and micro then ns.Menus.PaintMicro() end
-    Bars.Refresh(mod)
+    if look then Bars.Refresh(mod) end
 end
 
 -- Extra Abilities (the big extra button) moves off the bars to Daylight UI's spot, but only

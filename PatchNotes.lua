@@ -11,10 +11,36 @@
 local _, DUI = ...
 
 DUI.PatchNotes = {
-    { version = "Unreleased", new = {
-        { "Plugins", "Plugins can give party and raid frames a whole new look while every Daylight UI feature keeps working" },
-        { "Controller", "Daylight UI's own controller bars: your buttons in a cross that blooms when you hold a trigger (Action Bars > Controller)" },
-        { "Controller", "A Daylight UI look for the rest of the controller HUD: the menu wheel as a ring of buttons, spell and pet wheels, the button legend, the swing ring, bar page marks and the loot roll list (Action Bars > Controller)" },
+    { version = "Unreleased" },
+    { version = "3.0", date = "2026-12-15", summary = "Two big reworks lead 3.0. The options window is rebuilt: everything is grouped by what's on your screen, and you can just type what you want to change. And playing with a controller now feels like Daylight UI: action bars that bloom when you hold a trigger, a whole new menu wheel, and guild, mail, professions and more that work without the mouse. Plus Daylight Special, a new ready-made setup.", new = {
+        { "Options", "A whole new options window: find any setting in seconds, with far more in view at once" },
+        { "Options", "A new Home page: type what you want to change, and the matching settings show up as you type" },
+        { "Options", "Switch whole parts of Daylight UI on and off from the list on the left, and any action bar from one list" },
+        { "Controller", "Daylight UI's own controller bars: your buttons in a cross that blooms when you hold a trigger (Controller › Action Bars)" },
+        { "Controller", "A new look for the whole controller HUD: the menu wheel, spell and pet wheels, button legend and more (Controller › HUD)" },
+        { "Controller", "Set up everything from the couch: the whole options window works on a controller" },
+        { "Profiles", "Daylight Special, a new ready-made setup, takes Immersive's place; if you use Immersive, you keep it" },
+        { "Auction House", "Enchanters can see an item's disenchant value on its tooltip (Game windows › Prices)" },
+        { "Guild", "Web addresses in the guild information and message of the day are links you can copy" },
+        { "Info panel", "A data text for your experience per hour (thanks Jensry)" },
+        { "Plugins", "Plugins can give party and raid frames a whole new look" },
+    }, changed = {
+        { "Controller", "Controller extras work in every profile, not only the Gamepad one" },
+    }, fixed = {
+        { "Controller", "Buttons that did nothing now work in the guild, character, profession, mail and other windows" },
+        { "Controller", "Group invites that ask for your role can be answered: Select goes to the box, X accepts, B declines" },
+        { "Controller", "View buffs works in every profile, without your buffs jumping" },
+        { "Controller", "In a group, Select no longer gets stuck on the game's hidden raid window (thanks Lethe)" },
+        { "Chat", "Quests link in dungeons and battlegrounds again, and a link there no longer stops your message from sending" },
+        { "Chat", "A channel keeps its color when its number changes (thanks riot.)" },
+        { "Cooldown Manager", "Removing an icon no longer splits its group, and icons set to hide when ready do so again" },
+        { "Cast bars", "Attached cast bars and swing timers stay as wide as their frame when you resize it" },
+        { "Unit frames", "The clock sweep no longer dims the time and count on buffs and debuffs, nameplates included" },
+        { "World map", "Ctrl-click places a waypoint on top of dungeon, flight and boat pins again" },
+        { "Tooltip", "Item tooltips no longer show empty boxes after you've been in a dungeon" },
+        { "Bags", "Scourgestones are no longer marked as leftovers" },
+        { "QoL", "Shift-clicking a battleground timer tells your team again" },
+        { "Little touches", "Loot rolls show in the preview again, and copying a bar copies its size too" },
     } },
     { version = "2.8.6", date = "2026-12-14", summary = "Portraits without a background, plus fixes for cast bars, tooltips, proc flares and the hunter Track reminder.", new = {
         { "Unit frames", "Portraits without a background: a No background portrait look, and Daylight UI class and NPC icons without their circle" },

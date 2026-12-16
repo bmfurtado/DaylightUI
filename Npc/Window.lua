@@ -857,6 +857,15 @@ end
 -- Events that reach a merchant's page but change nothing on it.
 Npc.SHOP_QUIET = { QUEST_ITEM_UPDATE = true, TRAINER_UPDATE = true, TRAINER_SERVICE_INFO_NAME_UPDATE = true }
 
+-- The controller turned on or off with the window open: the footer's keys and the
+-- D-pad's marks on the shelf are made on a fill.
+DUI.On("PadChanged", function()
+    if not (S.mode and Win.IsOpen(cur())) then return end
+    if S.mode == "merchant" then ns.Shop.Refresh()
+    elseif S.mode == "trainer" then ns.Train.Refresh()
+    else Npc.RefillSoon() end
+end)
+
 function Npc.RefillSoon()
     if S.mode and Win.IsOpen(cur()) and not Npc.talkSoon then
         Npc.talkSoon = true
@@ -1363,5 +1372,5 @@ function Npc.Build(mod)
 end
 
 DUI.RegisterCommand("npc", function()
-    if Npc.frame then Npc.Sample() else DUI.Print(L["The NPC window is switched off (/dui > Talk)."]) end
+    if Npc.frame then Npc.Sample() else DUI.Print(string.format(L["The NPC window is switched off: turn it on in /dui › %s."], DUI.Options.Where("NPC.window") or L["NPC window"])) end
 end, function() return L["/dui npc - try the NPC window with a sample talk"] end)

@@ -877,6 +877,7 @@ function Profiles.Build(shared, from, keep)
     p.bgTimersOff1 = true  -- and with the battleground timers on, never asked about them
     p.xpEmpty1 = true      -- and with an empty experience bar stepping aside
     p.inspectStats1 = true -- and with the inspect window's stats panel on
+    p.ahDisenchant1 = true -- and with the tooltip's disenchant value on
     -- A shared or blank profile picks up this client's font now, like a brand
     -- new profile does (DB.lua). A copy keeps the pick of the one it copies.
     if shared and DB.NonLatinClient() and p.general.localFont == nil then p.general.localFont = true end
@@ -942,8 +943,6 @@ function Profiles.Rename(old, new)
     data()[new], data()[old] = p, nil
     reassign(old, new)
     if DB.activeName == old then DB.activeName = new end
-    local R = DUI.APIReport
-    if R and R.Event then R.Event("ProfileRenamed", old, new) end
     return true
 end
 
@@ -957,7 +956,6 @@ function Profiles.Delete(name)
     local DB = DUI.DB
     if name == DB.ActiveName() then return false, L["it's the one in use; switch to another first"] end
     if type(data()[name]) ~= "table" then return false, string.format(L["there's no profile called %s"], tostring(name)) end
-    Profiles.Changing(name, "delete")
     data()[name] = nil
     reassign(name, nil)
     return true
@@ -1019,8 +1017,7 @@ Profiles.PRESETS = {
     ["DPS/Tank"] = {
         UnitFrames = {},
     },
-    -- DPS/Tank's layout made for the game's controller mode: Daylight UI's
-    -- controller additions on (General padFeatures, Pad.Features), and an item's tooltip shows
+    -- DPS/Tank's layout made for the game's controller mode: an item's tooltip shows
     -- what you wear beside it without Shift, which a controller doesn't have,
     -- on the world's tooltips and on chat links alike.
     Gamepad = {
@@ -1130,6 +1127,14 @@ Profiles.PRESET_OVER = {
                keys = { "unitframes.player", "unitframes.target", "unitframes.pet", "unitframes.targettarget" } },
 }
 
+-- Ready-made profiles that are a whole setup of their own instead of changes to
+-- DPS/Tank: where every piece sits, the Edit Mode layout and the screen both
+-- were made on (Special.lua). Their settings are in PRESETS and PRESET_GENERAL.
+Profiles.PRESET_WHOLE = {}
+-- No longer offered to anyone new. A player who has one keeps it as it is, Reset
+-- included, and a pack can still use its drawing.
+Profiles.RETIRED = { ["Immersive Preset"] = true }
+
 local function fitToScreen(key, at)
     local w, h = DUI.Movers.Width(), UIParent:GetHeight()
     local refW, refH = Profiles.PRESET_SCREEN[1], Profiles.PRESET_SCREEN[2]
@@ -1209,7 +1214,8 @@ end
 -- })
 
 Profiles.PACKS, Profiles.PACK_ORDER = {}, {}
-Profiles.PACK_ROLES = { ["DPS/Tank"] = true, Healer = true, ["Immersive Preset"] = true } -- the drawings a pack profile can use
+Profiles.PACK_ROLES = { ["DPS/Tank"] = true, Healer = true, ["Immersive Preset"] = true,
+                        ["Daylight Special"] = true } -- the drawings a pack profile can use
 local packOf = {} -- pack profile name, lowercased -> its entry
 
 -- A mistake by a pack author: raise an error naming the call, pointing at their file.
@@ -1360,6 +1366,11 @@ function Profiles.ReadyData(key, keep)
     end
     local preset = Profiles.PRESETS[key]
     if not preset then return nil, string.format(L["there's no ready-made profile called %s"], tostring(key)) end
+    local whole = Profiles.PRESET_WHOLE[key]
+    if whole then
+        return Profiles.Build(Profiles.Fit({ v = Profiles.VERSION, general = Profiles.PRESET_GENERAL[key], modules = preset,
+            positions = whole.positions, layout = whole.layout, screen = whole.screen }), nil, keep)
+    end
     local t = Profiles.Build({ general = {}, modules = DUI.DB.StandardStart(), positions = {},
                                layout = EditMode.Export(DUI.DB.DEFAULT) }, nil, keep)
     merge(t.modules, preset)
@@ -1375,13 +1386,11 @@ end
 -- very table, and the caller reloads into it). Its module tables are new, so
 -- modules are pointed at them and a change made before that reload (prompt
 -- answered with Later) isn't lost. Refused (false and why) for a plugin.
--- why says what is replacing it, for plugins (Profiles.Changing).
-function Profiles.Replace(name, new, why)
+function Profiles.Replace(name, new)
     local no = DUI.Plugins.KeepsProfiles()
     if no then return false, no end
     local t = data()[name]
     if type(t) ~= "table" then return end
-    Profiles.Changing(name, why)
     for k in pairs(t) do t[k] = nil end
     for k, v in pairs(new) do t[k] = v end
     if name == DUI.DB.ActiveName() then DUI.DB.Repoint() end
@@ -1407,7 +1416,7 @@ function Profiles.ImportInto(shared, take)
         if new[k] == nil and k ~= "pendingLayout" then new[k] = v end
     end
     new.pendingLayout = old.pendingLayout
-    Profiles.Replace(name, new, "import")
+    Profiles.Replace(name, new)
     local layout = take[Profiles.LAYOUT] and shared.layout
     if type(layout) == "string" then
         DUI.AfterCombat(function()
@@ -1469,7 +1478,7 @@ function Profiles.UpdateFromPack(name)
     new.pendingLayout = t.pendingLayout
     new.fromPack = { id = entry.pack.id, name = entry.name, version = entry.pack.version }
     -- In place, since the active profile is this very table.
-    Profiles.Replace(name, new, "pack")
+    Profiles.Replace(name, new)
     if name == DUI.DB.ActiveName() then Profiles.AskReload() end
     return true
 end
@@ -1486,78 +1495,9 @@ function Profiles.ResetPreset(name)
     local new, why = Profiles.ReadyData(name, DUI.DB.Fill(old))
     if not new then return false, why end
     if old.pendingLayout then new.pendingLayout = old.pendingLayout end
-    Profiles.Replace(name, new, "reset")
+    Profiles.Replace(name, new)
     if name == DUI.DB.ActiveName() then Profiles.AskReload() end
     return true
-end
-
--- For plugins (API.md, Profiles)
-
--- Tells plugins a saved profile is about to lose what it holds now (the API
--- event ProfileChanging), while it can still be exported as it was. why:
--- "import", "pack" (a pack's update), "reset" (a ready-made one put back),
--- "setup" (the setup guide's picks), "delete", else "change".
-function Profiles.Changing(name, why)
-    local R = DUI.APIReport
-    if R and R.Event then R.Event("ProfileChanging", name, why or "change") end
-end
-
-local function sameValue(a, b)
-    if a == b then return true end
-    if type(a) ~= "table" or type(b) ~= "table" then return false end
-    for k, v in pairs(a) do
-        if not sameValue(v, b[k]) then return false end
-    end
-    for k in pairs(b) do
-        if a[k] == nil then return false end
-    end
-    return true
-end
-
--- A shared profile's frame positions as they compare: a window spot's center
--- is worked out from the window's size at each export (spotToShared), so
--- only the point it hangs from counts.
-local function spotsToCompare(positions)
-    if type(positions) ~= "table" then return {} end
-    local out = {}
-    for k, v in pairs(positions) do out[k] = v end
-    for _, paths in pairs(Profiles.WINDOW_SPOTS) do
-        for _, key in pairs(paths) do
-            local v = out[key]
-            if type(v) == "table" and finite(v.ax) and finite(v.ay) then out[key] = { at = v.at, ax = v.ax, ay = v.ay } end
-        end
-    end
-    return out
-end
-
--- The parts two shared profiles differ in, in the order Parts lists them,
--- each { key, label }; none when they hold the same. The screen they were
--- made on isn't a part, and a part missing on one side is the same as an
--- empty one. A module this player doesn't have is listed under its own name.
-function Profiles.Changes(a, b)
-    local out = {}
-    if not sameValue(a.general or {}, b.general or {}) then
-        out[#out + 1] = { key = Profiles.GENERAL, label = L["Appearance"] }
-    end
-    local am, bm = type(a.modules) == "table" and a.modules or {}, type(b.modules) == "table" and b.modules or {}
-    local mods, seen = {}, {}
-    local function look(name)
-        if seen[name] then return end
-        seen[name] = true
-        if not sameValue(am[name] or {}, bm[name] or {}) then
-            local mod = DUI:GetModule(name)
-            mods[#mods + 1] = { key = name, label = mod and L[mod.label or mod.name or name] or tostring(name) }
-        end
-    end
-    for name in pairs(am) do look(name) end
-    for name in pairs(bm) do look(name) end
-    table.sort(mods, function(x, y) return x.label < y.label end)
-    for _, m in ipairs(mods) do out[#out + 1] = m end
-    if not sameValue(spotsToCompare(a.positions), spotsToCompare(b.positions)) then
-        out[#out + 1] = { key = Profiles.POSITIONS, label = L["Frame positions"] }
-    end
-    if a.layout ~= b.layout then out[#out + 1] = { key = Profiles.LAYOUT, label = L["Edit Mode layout"] } end
-    return out
 end
 
 -- Bringing action bar positions into a new profile
@@ -1607,7 +1547,8 @@ function Profiles.AddPresetOffering(key)
     local isNew = type(data()[key]) ~= "table"
     local from = Profiles.Current()
     local made, why = Profiles.AddPreset(key)
-    if made and isNew and from ~= DUI.DB.DEFAULT and Profiles.HasBarPositions(from) then
+    -- A whole setup of its own has its bars where they belong already.
+    if made and isNew and not Profiles.PRESET_WHOLE[key] and from ~= DUI.DB.DEFAULT and Profiles.HasBarPositions(from) then
         DUI.Widgets.Ask({ key = "profileBars", text = string.format(L["Copy %s's action bar positions into %s too?"], from, made),
             onYes = function() Profiles.CopyActionBarPositions(from, made) end })
     end
@@ -2352,7 +2293,7 @@ local function readyMade(list)
     for _, e in ipairs(list) do
         local name = e[1]
         items[#items + 1] = { type = "button", label = name, text = "Add", desc = e[2],
-            hidden = function() return DUI.DB.Saved(name) end,
+            hidden = function() return Profiles.RETIRED[name] or DUI.DB.Saved(name) end,
             func = function()
                 local made, why = Profiles.AddPresetOffering(name)
                 if said(made, why, L["Couldn't add it: %s."]) then
@@ -2404,7 +2345,8 @@ local profilesPage = DUI.Options.RegisterPage({
                   .. "If the profile you're on has moved action bars, it offers to bring them along." },
             { "Gamepad", "DPS/Tank for the game's controller mode: frames you haven't moved start above the game's controller bars, and items show what you wear beside them without Shift, which a controller doesn't have (Tooltip and Chat, Compare with what you wear). The setup guide in controller mode makes it this character's profile with the controller and without (the controller parts rest with mouse and keyboard). A copy of it (New profile) keeps all of this. "
                   .. "If the profile you're on has moved action bars, it offers to bring them along." },
-            { "Immersive Preset", "DPS/Tank made calm for questing: your action bars and your own frame fade a while after a fight (back under the mouse, in a fight or when you're hurt), the damage meter starts folded (one click on the panel's tab brings it out), the minimap is a little smaller and the XP bar shows its percent. Nothing fades in dungeons, raids, battlegrounds or arenas (General > Fade, Fade only in the open world). Choose it above to use it. "
+            { "Daylight Special", "A whole look of its own: your portrait between the two action bars, you and your target meeting over it, black borders with a soft glow, and your frame and bars fading away between fights. Choose it above to use it." },
+            { "Immersive Preset", "DPS/Tank made calm for questing: your action bars and your own frame fade a while after a fight (back under the mouse, in a fight or when you're hurt), the damage meter starts folded (one click on the panel's tab brings it out), the minimap is a little smaller and the XP bar shows its percent. Nothing fades in dungeons, raids, battlegrounds or arenas (Look › Fade, Fade only in the open world). Choose it above to use it. "
                   .. "If the profile you're on has moved action bars, it offers to bring them along." },
         }) },
         { label = "Share", desc = "Settings, frame positions and the Edit Mode layout; not what's learned as you play.", items = {
