@@ -939,6 +939,28 @@ function Widget:GetFrameStrata()
     return nil
 end
 function Widget:GetFrameLevel() return self.__level end
+-- Whether a draws over b (and takes the mouse first) where they overlap. A frame
+-- made with frameBuffer="true" (the world map, Blizzard_WorldMap.xml) is drawn as
+-- one picture at its own strata and level: the strata and level of a piece inside
+-- only count against its other pieces, never against a frame outside.
+local STRATA = { WORLD = 0, BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5,
+    FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
+function stub.DrawnOver(a, b)
+    local function buffers(f)
+        local out = {}
+        while f do
+            if rawget(f, "__frameBuffer") then table.insert(out, 1, f) end
+            f = rawget(f, "__parent")
+        end
+        return out
+    end
+    local inA, inB, i = buffers(a), buffers(b), 1
+    while inA[i] and inA[i] == inB[i] do i = i + 1 end
+    a, b = inA[i] or a, inB[i] or b
+    local sa, sb = STRATA[a:GetFrameStrata() or "MEDIUM"], STRATA[b:GetFrameStrata() or "MEDIUM"]
+    if sa ~= sb then return sa > sb end
+    return (a:GetFrameLevel() or 0) > (b:GetFrameLevel() or 0)
+end
 -- Raise puts a frame on top of every other frame in its strata, as in the client
 -- (whose frame levels stop at 10000).
 function Widget:Raise()
@@ -1301,6 +1323,8 @@ function Widget:CreateAnimationGroup()
         function a:GetFromAlpha() return self.__fromAlpha or 0 end
         function a:SetToAlpha(v) self.__toAlpha = v end
         function a:GetToAlpha() return self.__toAlpha or 0 end
+        function a:SetScaleFrom(x, y) self.__scaleFrom = { x, y } end
+        function a:GetScaleFrom() local s = self.__scaleFrom or { 1, 1 } return s[1], s[2] end
         function a:SetScaleTo(x, y) self.__scaleTo = { x, y } end
         function a:GetScaleTo() local s = self.__scaleTo or { 1, 1 } return s[1], s[2] end
         if kind == "Translation" then
@@ -1597,6 +1621,13 @@ function Widget:GetChecked() return self.__checked == true end
 function Widget:GetTextColor()
     local c = self.__textColor or { 1, 1, 1, 1 }
     local r, g, b, a = c[1], c[2], c[3], c[4] or 1
+    -- The one alpha reads back here too, as a texture's vertex color does: a line
+    -- hidden with SetAlpha(0) hands its color out clear (SimpleFontStringAPI:
+    -- GetTextColor is secret for the Alpha aspect as well). Under stub.AlphaRule.
+    if stub.AlphaRule and rawget(self, "__type") == "FontString" then
+        a = self.__vertexAlpha
+        if a == nil then a = self.__alpha or c[4] or 1 end
+    end
     if isSecret(self.__text) then return stub.Secret(r), stub.Secret(g), stub.Secret(b), stub.Secret(a) end
     return r, g, b, a
 end
@@ -5478,7 +5509,7 @@ function stub.WrapSecrets()
     end
 end
 
-stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/zhTW.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "ShellGlow.lua", "Palette.lua", "Tips.lua", "ItemStats.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "PadInvite.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxWave.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Groups.lua", "Options/Theme.lua",
+stub.CORE_FILES = { "Locales/Locales.lua", "Locales/ruRU.lua", "Locales/zhCN.lua", "Locales/zhTW.lua", "Locales/koKR.lua", "Locales/frFR.lua", "Locales/esES.lua", "Locales/deDE.lua", "Core.lua", "DB.lua", "Pixel.lua", "Style.lua", "ShellGlow.lua", "Palette.lua", "Tips.lua", "ItemStats.lua", "GameFonts.lua", "DamageText.lua", "Motion.lua", "Sound.lua", "Pad.lua", "PadInvite.lua", "Media.lua", "Health.lua", "Weapons.lua", "Threat.lua", "Interrupt.lua", "Dodges.lua", "Spots.lua", "Dots.lua", "DotsDraw.lua", "PrivateAuras.lua", "Taint.lua", "Watchdog.lua", "BugReport.lua", "PlateReport.lua", "WorldWatch.lua", "Gradients.lua", "BarFx.lua", "BarFxStyles.lua", "BarFxWave.lua", "BarFxSoft.lua", "BarFxDaybreak.lua", "BarFxPlugin.lua", "Movers.lua", "Fade.lua", "FadeUpgrade.lua", "EditMode.lua", "EditModeBase.lua", "GameMovers.lua", "PTRButton.lua", "QuestieAside.lua", "PrettyAside.lua", "OpenMap.lua", "CombatText/Kinds.lua", "CombatText/Lines.lua", "CombatText/Feed.lua", "CombatText/Page.lua", "Options/Registry.lua", "Options/Groups.lua", "Options/Theme.lua",
                     "Options/Widgets.lua", "Options/SampleStrip.lua", "Options/Nav.lua", "Options/Results.lua", "Options/Panel.lua", "Options/Home.lua", "GameMenu.lua", "Installer.lua", "InstallerDraft.lua", "InstallerPages.lua", "InstallerCards.lua", "InstallerScreen.lua", "InstallerUI.lua", "InstallerChrome.lua", "InstallerSteps.lua", "InstallerPlugins.lua", "InstallerLooks.lua", "InstallerDuel.lua", "Welcome.lua", "Clashes.lua", "Profiles.lua", "Special.lua", "Alts.lua", "Plugins.lua", "API.lua", "Donators.lua", "PatchNotes.lua", "PatchNotesUI.lua", "TestBox.lua", "Windows/Feel.lua", "Windows/Frame.lua", "Windows/Room.lua", "Windows/Follow.lua", "Windows/Swap.lua", "Windows/Parts.lua", "Windows/Side.lua", "Windows/Keys.lua", "Windows/Cast.lua", "Tour.lua" }
 stub.BUFFS_FILES = { "Core.lua", "Categories.lua", "Data.lua", "Classify.lua", "Auras.lua", "Spells.lua", "Layout.lua",
                      "Scan.lua", "Preview.lua", "Widgets.lua", "Bar.lua", "Feel.lua", "DebuffBar.lua", "Private.lua", "PreviewBar.lua", "ReminderData.lua", "ReminderRow.lua", "Reminder.lua", "ReminderSelf.lua", "ReminderItems.lua", "ReminderPicker.lua", "EdgeEditor.lua", "Commands.lua",
