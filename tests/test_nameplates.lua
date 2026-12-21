@@ -289,6 +289,72 @@ T.test("nameplates: friendly plates are just the name by default, no casts or au
     T.truthy(2 * p.body.T < p.hp:GetHeight(), "room left for the fill")
 end)
 
+T.test("nameplates: Friendly cast bar shows a friend's cast under the bar, with no kick mark", function()
+    login()
+    local DUI = DaylightUI
+    local set = function(k, v) DUI:Set("Nameplates", k, v); stub.RunTimers() end
+    local p = added("nameplate2")
+    stub.units.nameplate2.cast = { name = "Flash Heal", texture = 1, notInterruptible = false, duration = stub.Duration(2) }
+    set("castKickMark", true)
+    set("friendly.enabled", true)
+    T.falsy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "off by default: no casts")
+    T.falsy(p.cast:IsShown())
+    local marks, show = 0, DUI.Interrupt.ShowMark
+    DUI.Interrupt.ShowMark = function(...) marks = marks + 1; return show(...) end
+    set("friendly.cast", true)
+    T.truthy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "switched on: listened to")
+    T.truthy(p.cast:IsShown(), "the cast going on shows at once")
+    T.eq(p.cast.text.__text, "Flash Heal")
+    local _, rel = p.cast:GetPoint(1)
+    T.eq(rel, p.hp, "under the health bar")
+    stub.FireEvent("UNIT_SPELLCAST_START", "nameplate2")
+    T.eq(marks, 0, "never a mark for your interrupt on a friend")
+    DUI.Interrupt.ShowMark = show
+    set("friendly.enabled", false)
+    T.falsy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "just the name again: no casts")
+    T.falsy(p.cast.duration, "the bar let go")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("nameplates: Friendly cast bar can show only in a fight, or only out of one", function()
+    login()
+    local DUI = DaylightUI
+    local set = function(k, v) DUI:Set("Nameplates", k, v); stub.RunTimers() end
+    local items = {}
+    for _, page in ipairs(stub.nameplates.OPTIONS.pages) do
+        for _, g in ipairs(page.groups or {}) do
+            for _, it in ipairs(g.items or {}) do if it.key then items[it.key] = it end end
+        end
+    end
+    local get = function(k) return DUI:Get("Nameplates", k) end
+    local p = added("nameplate2")
+    stub.units.nameplate2.cast = { name = "Flash Heal", texture = 1, notInterruptible = false, duration = stub.Duration(2) }
+    set("friendly.enabled", true)
+    T.eq(get("friendly.castWhen"), "always", "always by default")
+    T.truthy(items["friendly.castWhen"].disabled(get), "not usable with Friendly cast bar off")
+    set("friendly.cast", true)
+    T.falsy(items["friendly.castWhen"].disabled(get), "usable with it on")
+    set("friendly.castWhen", "combat")
+    T.falsy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "in a fight only: none out of one")
+    T.falsy(p.cast.duration, "the bar let go")
+    stub.FireEvent("PLAYER_REGEN_DISABLED")
+    T.truthy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "a fight: listened to")
+    T.truthy(p.cast.duration and p.cast:IsShown(), "the cast going on shows at once")
+    stub.FireEvent("PLAYER_REGEN_ENABLED")
+    T.falsy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "after it: none again")
+    T.falsy(p.cast.duration, "the bar let go")
+    set("friendly.castWhen", "nocombat")
+    T.truthy(p.cast.duration and p.cast:IsShown(), "out of a fight only: shows now")
+    stub.FireEvent("PLAYER_REGEN_DISABLED")
+    T.falsy(p:IsEventRegistered("UNIT_SPELLCAST_START"), "but not in a fight")
+    T.falsy(p.cast.duration, "the bar let go")
+    set("friendly.castWhen", "always")
+    T.truthy(p.cast.duration and p.cast:IsShown(), "always: in a fight too")
+    stub.FireEvent("PLAYER_REGEN_ENABLED")
+    T.truthy(p.cast.duration, "and out of one")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 T.test("nameplates: friendly plates have their own width, health text, level, name size and buffs", function()
     login()
     local set = function(k, v) DaylightUI:Set("Nameplates", k, v) end
@@ -1638,6 +1704,39 @@ T.test("nameplates: a mark showing or hiding moves only what lines up with it, o
     stub.RunTimers()
     T.eq(placed, 0, "nothing changed: nothing placed")
     p.name.SetPoint = setPoint
+end)
+
+-- The Design preview always shows a skull, so a player who puts it over the bar
+-- nudges the debuffs down into the gap it leaves. With no mark on the mob that
+-- nudge laid them over the name.
+T.test("nameplates: debuffs nudged for a raid marker over the bar stay off the name when there's no marker", function()
+    local ns = login()
+    local p = added("nameplate1")
+    local names = { [p.hp] = "hp" }
+    local free = pointOf(p.auras.debuffs, names)
+    local function set(k, v) DaylightUI:Set("Nameplates", k, v); stub.RunTimers() end
+    local function mark(i)
+        stub.units.nameplate1.raidTarget = i
+        stub.FireEvent("RAID_TARGET_UPDATE")
+        stub.RunTimers()
+    end
+    set("markerPos", "above")
+    set("markerSize", 24)
+    T.eq(pointOf(p.auras.debuffs, names), free, "no nudge: right over the name, as ever")
+    set("debuffY", -26)
+    T.eq(pointOf(p.auras.debuffs, names), free, "no marker: no lower than that")
+    mark(8)
+    T.eq(pointOf(p.auras.debuffs, names), free, "the marker up: its 24 and the gap, less the nudge")
+    mark(nil)
+    T.eq(pointOf(p.auras.debuffs, names), free, "and the same once it's gone")
+    set("debuffY", 10)
+    local up = pointOf(p.auras.debuffs, names)
+    T.truthy(up ~= free, "a nudge away from the bar still counts in full")
+    set("markerPos", "outleft")
+    T.eq(pointOf(p.auras.debuffs, names), up, "the same nudge with the marker elsewhere")
+    set("debuffY", -5)
+    T.truthy(pointOf(p.auras.debuffs, names) ~= free, "with the marker elsewhere a nudge down is the player's own")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("nameplates: your debuffs, crowd control and purgeable buffs have their containers", function()

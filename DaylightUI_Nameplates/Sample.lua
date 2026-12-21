@@ -61,7 +61,7 @@ Sample.ENEMY_KINDS = {
 -- What each choice makes the enemy: its kind (as Plate.MobKind returns) and how
 -- the game would show it.
 Sample.KIND_AS = {
-    enemyPlayer = { kind = "player", class = "MAGE", key = "MAGE", classification = "normal" },
+    enemyPlayer = { kind = "player", class = "MAGE", key = "MAGE", classification = "normal", otherFaction = true },
     boss = { kind = "boss", classification = "worldboss", level = -1 },
     rare = { kind = "rare", classification = "rare" },
     quest = { kind = "quest" },
@@ -89,6 +89,8 @@ Sample.ENEMY = {
 Sample.FRIEND = {
     name = "Navani", class = "PRIEST", key = "PRIEST", reaction = 5, guild = "Bridge Four", level = 25, health = 90, healthValue = 1840,
     party = true, -- in your group, so Group names applies to her
+    cast = { text = L["Flash Heal"], icon = I .. "Spell_Holy_FlashHeal", value = 0.55, time = "0.9",
+             target = "Kaladin", targetClass = "WARRIOR" }, -- with Friendly cast bar on
     heals = 6, absorbs = 0, power = 55, powerValue = 1650, powerToken = "MANA",
     helps = {
         { icon = I .. "Spell_Holy_Renew", time = "12s" },
@@ -199,6 +201,8 @@ Sample.PARTS = {
       move = NAME_MOVE }, -- hangs off the name, so they move together
     { label = "Class icon", at = at("classIcon"), keys = { "friendly.classIcon", "friendly.classIconScale" },
       move = NAME_MOVE },
+    { label = "Faction crest", at = at("factionIcon"), keys = { "factionIcon", "pvpIcon", "factionIconScale" },
+      move = NAME_MOVE }, -- either switch puts it up
     { label = "Quest mark", at = function(p) return { p.quest, p.questCount } end,
       keys = { "quest", "questCount", "questPos", "questX", "questY" },
       move = { spot = QUEST("Pos"), x = QUEST("X"), y = QUEST("Y") } },
@@ -208,7 +212,7 @@ Sample.PARTS = {
       move = { spot = SKULL("Pos"), x = SKULL("X"), y = SKULL("Y") } },
     { label = "Cast bar", at = at("cast"),
       keys = { "castHeight", "castFill", "castColor", "media.cast", "media.castFont",
-               "castX", "castY" },
+               "castX", "castY", "friendly.cast", "friendly.castWhen" },
       move = { home = castHome, x = { "castX" }, y = { "castY" } },
       size = { h = { "castHeight" } } },
     { label = "Power bar", at = at("power"),
@@ -226,7 +230,7 @@ Sample.PARTS = {
     { label = "Crowd control", at = rowIcons("cc"), keys = { "cc", "ccSize", "ccSpot", "ccX", "ccY" },
       move = { spot = CC("Spot"), x = CC("X"), y = CC("Y"), outside = true }, size = { s = { "ccSize" } } },
     { label = "Big defensives", at = rowIcons("defensives"),
-      keys = { "defensives", "defensiveSize", "defensiveSpot", "defensiveX", "defensiveY" },
+      keys = { "defensives", "defensiveSize", "defensivesShort", "defensiveSpot", "defensiveX", "defensiveY" },
       move = { spot = DEFENSIVE("Spot"), x = DEFENSIVE("X"), y = DEFENSIVE("Y"), outside = true },
       size = { s = { "defensiveSize" } } },
     { label = "Buffs", at = rowIcons("buffs"), keys = { "buffs", "buffSize", "maxBuffs", "buffSpot", "buffGrow", "buffX", "buffY" },
@@ -263,6 +267,23 @@ local function itemOf(key)
 end
 
 local function anyPage(key) return itemOf(key) ~= nil end
+
+-- Of keys, those on the first nameplate page holding one of them.
+local function elsewhere(keys)
+    for _, key in ipairs(keys) do
+        for _, page in ipairs(ns.OPTIONS.pages) do
+            local on = keysOn(page.id)
+            if on[key] then
+                local out = {}
+                for _, k in ipairs(keys) do
+                    if on[k] then out[#out + 1] = k end
+                end
+                return out
+            end
+        end
+    end
+    return {}
+end
 
 -- Which of keys a drag or grip writes: the page's own first, else the first on
 -- any page (every page shows the same plate, so each piece moves and resizes on
@@ -348,8 +369,9 @@ local function collect(out, missing, part, p, id, scale)
         known = known or anyPage(key)
     end
     if not known then missing[#missing + 1] = part.label end
-    -- A piece whose settings live on another page has nothing to jump to here, but in
-    -- Design mode it still moves and resizes.
+    -- A piece whose settings live on another page leads there (Panel.JumpTo opens
+    -- the page holding them). In Design mode it still moves and resizes here.
+    if #keys == 0 then keys = elsewhere(part.keys) end
     local size, move = sizeOf(part, have, p), moveOf(part, have, p)
     if #keys == 0 and not (size or move) then return end
     for _, r in ipairs(regions) do
@@ -438,9 +460,9 @@ local function paintNames(p, c, u)
     p.name:SetText(name)
     Plate.ShowGroupMark(p, u.party == true and (c.partyMark or "none") ~= "none")
     Plate.ShowClassIcon(p, u.class)
-    -- An enemy player represents the other faction (factionIcon).
+    -- An enemy player represents the other faction (factionIcon), any enemy a flagged one (pvpIcon).
     local other
-    if u.otherFaction and c.factionIcon == true then
+    if (u.otherFaction and c.factionIcon == true) or (c.pvpIcon == true and not p.friendly) then
         other = Plate.Plain(UnitFactionGroup, "player") == "Alliance" and "Horde" or "Alliance"
     end
     Plate.ShowFaction(p, other)
@@ -624,7 +646,7 @@ local function refresh(s, width, maxH)
     Plate.UpdateTarget(p)
     Plate.ShowFocus(p, s.id == "target" and not friendly and c.groupFocus == true)
 
-    Cast.ShowSample(p, not friendly and u.cast or nil)
+    Cast.ShowSample(p, Cast.Wanted(p) and u.cast or nil)
     Auras.ShowSample(p, "debuffs", (not friendly and c.debuffs) and first(u.debuffs, c.maxDebuffs) or NONE)
     Auras.ShowSample(p, "cc", (not friendly and c.cc) and u.cc or NONE)
     Auras.ShowSample(p, "defensives", (not friendly and c.defensives) and u.defensives or NONE)

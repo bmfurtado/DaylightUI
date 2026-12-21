@@ -504,20 +504,23 @@ function Items.Ring(p, color)
 end
 
 -- Eases a slot's ring toward the accent while the pointer is on it.
+-- hoverTo is where the ease is headed: a leave or hide can come before it has
+-- moved, so that decides whether to turn it back.
 function Items.Hover(btn, on, snap)
     local p = dressed[btn]
     if not p then return end
     p.hover = on or nil
     if snap then
-        if not on and (p.hoverT or 0) == 0 then return end
-        p.hoverT = 0
+        if not on and (p.hoverT or 0) == 0 and (p.hoverTo or 0) == 0 then return end
+        p.hoverT, p.hoverTo = 0, 0
         if p.hoverState then DUI.Motion.Tween(p.hoverState, 0, 0, 0) end
         Items.Ring(p)
         return
     end
-    local from = p.hoverT or 0
     local to = on and 1 or 0
-    if from == to then return end
+    if (p.hoverTo or 0) == to then return end
+    p.hoverTo = to
+    local from = p.hoverT or 0
     p.hoverState = p.hoverState or {}
     DUI.Motion.Tween(p.hoverState, from, to, DUI.Motion.FAST, function(t)
         p.hoverT = t
@@ -529,6 +532,16 @@ end
 -- blue square) starts out shown, and the game's UpdateNewItem shows it for a new
 -- store item. Blue squares were seen staying in emptied slots after selling.
 local GLOWS = { "flash", "NewItemTexture", "BattlepayItemTexture" }
+-- The slot has that same blue square twice: BagIndicator marks every slot of one
+-- bag. Something can show either between two fills, on empty slots too, so both
+-- also go fully see-through once, which showing them doesn't undo.
+local BLUE_SQUARES = { "BattlepayItemTexture", "BagIndicator" }
+local function clearSquares(btn)
+    for _, key in ipairs(BLUE_SQUARES) do
+        local t = btn[key]
+        if type(t) == "table" and t.SetAlpha then t:SetAlpha(0) end
+    end
+end
 local function hideGlows(btn)
     for _, key in ipairs(GLOWS) do
         local t = btn[key]
@@ -548,6 +561,7 @@ function Items.Dress(btn)
     p.well:Hide()
     hideGameArt(btn)
     hideGlows(btn)
+    clearSquares(btn)
     -- Original size of each piece of the game's art (Items.ScaleArt).
     p.art = {}
     for _, key in ipairs(Items.GAME_SIZED) do

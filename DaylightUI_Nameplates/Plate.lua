@@ -313,7 +313,10 @@ end
 function Plate.FightChanged(inFight)
     Plate.inFight = inFight
     if not (ns.Manager and ns.cfg.friendly and ns.cfg.friendly.enabled) then return end
-    local when = ns.cfg.friendly.barWhen
+    local f = ns.cfg.friendly
+    -- Friendly cast bars shown only in or out of a fight (friendly.castWhen).
+    if f.cast == true and (f.castWhen == "combat" or f.castWhen == "nocombat") then ns.Cast.FriendlyChanged() end
+    local when = f.barWhen
     if when ~= "combat" and when ~= "hurt" then return end
     ns.Manager.Each(function(p)
         if not (p.unit and p.friendly) then return end
@@ -2548,7 +2551,7 @@ Plate.FACTION_ATLAS = {
     Alliance = "UI-HUD-UnitFrame-Player-PVP-AllianceIcon",
     Horde = "UI-HUD-UnitFrame-Player-PVP-HordeIcon",
 }
-Plate.FACTION_SCALE = 1.15 -- size, as a fraction of the name's
+Plate.FACTION_SCALE = 1.15 -- usual size, as a fraction of the name's
 Plate.FACTION_GAP = 3
 
 -- Name color "custom" (friendly plates): the chosen color for a player, an NPC or
@@ -2585,25 +2588,43 @@ function Plate.ShowFaction(p, faction)
     else
         p.factionOn = false
     end
+    -- A big one takes room from what stacks past the name (your debuffs).
+    if p.spotSig and p.spotSig.crest ~= Plate.FactionRoom(p, Plate.Cfg(p)) then Plate.PlaceSpots(p) end
     if p.factionOn or icon:IsShown() then
         local M = DUI.Motion
         M.AlphaTo(icon, p.factionOn and 1 or 0, M.FAST, true)
     end
 end
 
--- Left of the name (past the group mark when that sits before it).
+-- The crest's size (factionIconScale), and how much bigger than usual that is.
+function Plate.FactionSize(p, c)
+    local nameSize = Plate.NameSize(p, c)
+    local usual = math.max(8, math.floor(nameSize * Plate.FACTION_SCALE + 0.5))
+    local size = math.max(8, math.floor(nameSize * (c.factionIconScale or Plate.FACTION_SCALE) + 0.5))
+    return size, math.max(0, size - usual)
+end
+
+-- The room a big crest takes past the name.
+function Plate.FactionRoom(p, c)
+    return p.factionOn and select(2, Plate.FactionSize(p, c)) or 0
+end
+
+-- Left of the name (past the group mark when that sits before it). Over or under
+-- the bar, a big one grows away from it, so it never covers the health.
 function Plate.PlaceFaction(p)
     local icon = p.factionIcon
     local edge = icon and Plate.PlaceNameEdge(p)
     if not edge then return false end
     local c = Plate.Cfg(p)
-    local nameSize = Plate.NameSize(p, c)
-    local size = math.max(8, math.floor(nameSize * Plate.FACTION_SCALE + 0.5))
+    local size, extra = Plate.FactionSize(p, c)
     local gap = Plate.FACTION_GAP
     gap = gap + Plate.GroupMarkRoom(p, c, "before") + Plate.ClassIconRoom(p, c, "before")
+    local spot = Plate.NameOnly(p, c) and "above" or (Plate.SpotOf(p, "name"))
+    local y = 0
+    if Plate.ABOVE[spot] then y = extra / 2 elseif Plate.OUTSIDE[spot] and not BESIDE[spot] then y = -extra / 2 end
     icon:SetSize(size, size)
     icon:ClearAllPoints()
-    icon:SetPoint("RIGHT", edge, "LEFT", -gap, 0)
+    icon:SetPoint("RIGHT", edge, "LEFT", -gap, y)
     return true
 end
 
@@ -2720,7 +2741,7 @@ local function room(p, piece, c, w, h)
     if piece == "name" then
         if not p.name:IsShown() then return false end
         -- One pixel above the name too, where the rows have always started.
-        local up = Plate.NameSize(p, c) + 1 + Plate.ClassIconRoom(p, c, "above")
+        local up = Plate.NameSize(p, c) + 1 + math.max(Plate.ClassIconRoom(p, c, "above"), Plate.FactionRoom(p, c))
         if p.sub:IsShown() then up = up + 1 + p.subPx end
         return true, p.isSample and math.min(w + 20, textWidth(p.name, w)) or w + 20, up
     elseif piece == "quest" then
@@ -2841,6 +2862,36 @@ local function placeQuest(p, L, rel)
     end
 end
 
+-- The preview always shows the quest mark and the raid marker, so a row sharing
+-- their spot is nudged back toward the bar to close the gap they leave there. On
+-- a mob with no mark that gap is gone, and the same nudge laid the row over the
+-- name. The room of each mark that's away is noted here...
+local function noteMissing(p, x, piece, spot, lead)
+    local size
+    if piece == "marker" then size = x.c.markerSize or Plate.MARKER
+    elseif piece == "quest" and x.c.quest ~= false and not BESIDE[spot] then
+        size = math.max(10, math.floor(x.h * 1.1 + 0.5))
+    end
+    if size and Plate.OUTSIDE[spot] then x.missing[spot] = (x.missing[spot] or 0) + lead + size end
+end
+
+-- ...and taken off the row's nudge toward the bar, down to none of it. A nudge
+-- away from the bar, or with every mark up, stays as set.
+local function unmarked(x, spot, nx, ny)
+    local gone = x.missing[spot]
+    if not gone then return nx, ny end
+    if spot == "outleft" then
+        if nx > 0 then nx = math.max(0, nx - gone) end
+    elseif spot == "outright" then
+        if nx < 0 then nx = math.min(0, nx + gone) end
+    elseif Plate.ABOVE[spot] then
+        if ny < 0 then ny = math.min(0, ny + gone) end
+    elseif ny > 0 then
+        ny = math.max(0, ny - gone)
+    end
+    return nx, ny
+end
+
 local function place(p, x, piece)
     local spot, grow, nx, ny = Plate.SpotOf(p, piece)
     -- A name-only plate has no bar to place the name around, so it stays centered,
@@ -2851,6 +2902,7 @@ local function place(p, x, piece)
         if not p.friendly then nx, ny = 0, 0 end
     end
     local on, across, up = room(p, piece, x.c, x.w, x.h)
+    if Plate.ROWS[piece] then nx, ny = unmarked(x, spot, nx, ny) end
     local box = x.box
     box.above, box.below, box.outL, box.outR = 0, 0, 0, 0
     local rel, lead = p.hp, piece == "name" and Plate.NAME_GAP or Plate.CHAIN_GAP
@@ -2896,7 +2948,10 @@ local function place(p, x, piece)
         f = p.sampleAuras and p.sampleAuras[piece]
         if f then ns.Auras.Place(f, piece, at, p) end
     end
-    if not on then return end
+    if not on then
+        noteMissing(p, x, piece, spot, lead)
+        return
+    end
     local r = x.reach
     if b then
         if Plate.ROWS[piece] then
@@ -2945,7 +3000,7 @@ function Plate.PlaceSpots(p)
     local lift = Combo and Combo.Lift(p) or 0
     local drop = (Combo and Combo.Drop(p) or 0) + ns.Power.Drop(p)
     local sub, quest, count, marker = p.sub:IsShown(), p.quest:IsShown(), p.questCount:IsShown(), p.marker:IsShown()
-    local classUp = Plate.ClassIconRoom(p, c, "above")
+    local classUp, crest = Plate.ClassIconRoom(p, c, "above"), Plate.FactionRoom(p, c)
     local s = p.spotSig
     if not s then
         s = {}
@@ -2953,16 +3008,16 @@ function Plate.PlaceSpots(p)
         p.spotsStale = true
     end
     if not p.spotsStale and s.sub == sub and s.subPx == p.subPx and s.quest == quest and s.count == count and s.marker == marker
-        and s.lift == lift and s.drop == drop and s.classUp == classUp then
+        and s.lift == lift and s.drop == drop and s.classUp == classUp and s.crest == crest then
         return
     end
     p.spotsStale = nil
     s.sub, s.subPx, s.quest, s.count, s.marker, s.lift, s.drop = sub, p.subPx, quest, count, marker, lift, drop
-    s.classUp = classUp
+    s.classUp, s.crest = classUp, crest
 
     local x = p.spotCtx
     if not x then
-        x = { used = {}, side = { outleft = {}, outright = {} }, box = {} }
+        x = { used = {}, side = { outleft = {}, outright = {} }, box = {}, missing = {} }
         p.spotCtx = x
     end
     local hp = p.hp
@@ -2971,6 +3026,7 @@ function Plate.PlaceSpots(p)
     local u = x.used
     u.above, u.below = lift, ns.Cast.GAP + drop + c.castHeight
     u.outtopleft, u.outtopright, u.outbottomleft, u.outbottomright = 0, 0, 0, 0
+    for k in pairs(x.missing) do x.missing[k] = nil end
     for _, b in pairs(x.side) do b.rel, b.px, b.dist = hp, 0, 0 end
     Plate.SpotBox(p, x.box)
     x.reach = nil
@@ -3752,8 +3808,20 @@ local function listen(p, unit)
             DUI.SafeCall(p.RegisterUnitEvent, p, event, unit)
         end
     end
-    if not p.friendly then
-        for event in pairs(ns.Cast.EVENTS) do DUI.SafeCall(p.RegisterUnitEvent, p, event, unit) end
+    Plate.ListenCasts(p)
+end
+
+-- Casts: always on an enemy plate, on a friendly one only with Friendly cast bar
+-- on and at its time (a city full of players casts all the time).
+function Plate.ListenCasts(p)
+    local c = Plate.Cfg(p)
+    local on = not p.friendly or (c.cast == true and c.enabled == true and ns.Cast.RightTime(p, c))
+    for event in pairs(ns.Cast.EVENTS) do
+        if on then
+            DUI.SafeCall(p.RegisterUnitEvent, p, event, p.unit)
+        else
+            DUI.SafeCall(p.UnregisterEvent, p, event)
+        end
     end
 end
 

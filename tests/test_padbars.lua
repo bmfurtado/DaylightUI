@@ -118,7 +118,7 @@ T.test("padbars: General's Fade page keeps the controller bars under Action Bars
         T.isnil(own, "no Controller card")
         controller(true)
         local found
-        for _, text in pairs((ab.items[1].choices())) do if text == "Controller bars" then found = true end end
+        for _, text in pairs((ab.items[1].choices())) do if text == "The game's controller bars" then found = true end end
         T.truthy(found, "listed in the Action Bars card, pad at login " .. tostring(pad))
         done()
     end
@@ -153,7 +153,7 @@ T.test("padbars: with the controller, the Controller section holds every control
         T.isnil(g.tab, "no tabs on it")
         for _, item in ipairs(g.items or {}) do if item.key then keys[item.key] = true end end
     end
-    T.eq(table.concat(cards, ","), "Daylight UI controller bars,Controller bar sets,Controller bars,Controller bars fade")
+    T.eq(table.concat(cards, ","), "Daylight UI controller bars,Controller bar sets,The game's controller bars,The game's controller bars fade")
     T.truthy(keys["padBars.enabled"])
     T.truthy(keys.padTargetMarks)
     T.truthy(keys["padBarsFade.mode"], "the fade rows")
@@ -391,7 +391,7 @@ T.test("padbars: motion off snaps", function()
     done()
 end)
 
-T.test("padbars: the button pictures show on the held set only", function()
+T.test("padbars: the button prompts show on the held set only", function()
     local _, main = setup()
     T.truthy(copy("top", 5).glyph:IsShown())
     T.falsy(copy("left", 5).glyph:IsShown())
@@ -722,7 +722,7 @@ T.test("padbars: the Row shape puts a set's eight in one line, the others stay a
     done()
 end)
 
-T.test("padbars: a set's button pictures: when, how big and which corner, on that set only", function()
+T.test("padbars: a set's button prompts: when, how big and which corner, on that set only", function()
     local DUI, main = setup()
     setOpt(DUI, "right", "glyphs", "all")
     setOpt(DUI, "right", "glyphSize", 20)
@@ -1009,6 +1009,141 @@ T.test("padbars: hovering a button shows its spell's tooltip, and clicks still g
         T.deq(stub.errors, {})
     end)
     done()
+end)
+
+-- Mouse clicks and drags (PadClicks.lua). fn(world): what the game's buttons got.
+local function withMouse(fn)
+    local old = { _G.SLASH_CLICK1, nil, _G.PickupAction, _G.PlaceAction, _G.GetCursorInfo, _G.Settings }
+    local w = { clicks = {}, picked = {}, placed = {} }
+    _G.PickupAction = function(slot)
+        T.truthy((stub.inSecure or 0) > 0, "the pick-up runs secure")
+        w.picked[#w.picked + 1] = slot
+    end
+    _G.Settings = { GetValue = function(k) return k == "lockActionBars" and w.locked == true end }
+    local ok, err = pcall(fn, w)
+    _G.SLASH_CLICK1, _G.SlashCmdList.CLICK, _G.PickupAction, _G.PlaceAction, _G.GetCursorInfo, _G.Settings = unpack(old, 1, 6)
+    if not ok then error(err, 0) end
+end
+-- The fake game doesn't work out where a frame lands, so each set is told.
+local CENTERS = { top = { 960, 200 }, left = { 760, 140 }, right = { 1160, 140 }, bottom = { 960, 80 } }
+local function mouseSetup(w)
+    local DUI, main = setup()
+    -- Loading the addon starts a new list of slash commands and an empty mouse.
+    if w then
+        _G.GetCursorInfo = function() return w.cursor end
+        _G.PlaceAction = function(slot) w.placed[#w.placed + 1] = slot end
+    end
+    _G.SLASH_CLICK1 = "/click"
+    _G.SlashCmdList.CLICK = function(msg)
+        T.truthy((stub.inSecure or 0) > 0, "the click runs secure")
+        if w then w.clicks[#w.clicks + 1] = msg end
+    end
+    for set, at in pairs(CENTERS) do PB().Set(set).__center = at end
+    PB().Refresh()
+    return DUI, main
+end
+local function clicker(set, i) return stub.actionbars.PadClicks.Button(set, i) end
+
+T.test("padbars: a mouse click on a button presses the game's button it stands for, in a fight too", function()
+    withMouse(function(w)
+        local _, main = mouseSetup(w)
+        stub.SecureClick(clicker("left", 3), "LeftButton")
+        T.deq(w.clicks, { "PadFakeLeftButton3 LeftButton 1", "PadFakeLeftButton3 LeftButton 0" })
+        w.clicks = {}
+        stub.EnterCombat()
+        stub.SecureClick(clicker("right", 6), "RightButton")
+        T.deq(w.clicks, { "PadFakeRightButton6 RightButton 1", "PadFakeRightButton6 RightButton 0" })
+        -- Another bar takes the top set's place mid-fight: the click goes to it.
+        w.clicks = {}
+        Fake.Override(main, "hostileTargetingBar", true)
+        stub.SecureClick(clicker("top", 7))
+        T.deq(w.clicks, { "PadFakeHostileButton7 LeftButton 1", "PadFakeHostileButton7 LeftButton 0" })
+        T.deq(stub.errors, {})
+        done()
+    end)
+end)
+
+T.test("padbars: the click spots lie where the pictures rest, and follow a set that is moved", function()
+    withMouse(function()
+        local DUI = mouseSetup()
+        local function check(set, i, on)
+            local k = PB().Set(set):GetEffectiveScale() / UIParent:GetEffectiveScale()
+            local cx, cy = PB().Set(set):GetCenter()
+            local gx, gy, size = PB().Goal(set, i)
+            local point, rel, relPoint, x, y = clicker(set, i):GetPoint(1)
+            T.eq(point, "CENTER"); T.eq(rel, UIParent); T.eq(relPoint, "BOTTOMLEFT")
+            T.near(x, (cx + gx) * k, 0.01, on); T.near(y, (cy + gy) * k, 0.01, on)
+            T.near(clicker(set, i):GetWidth(), size * k, 0.01, on)
+        end
+        check("top", 2, "top"); check("left", 5, "left")
+        local before = select(4, clicker("left", 5):GetPoint(1))
+        PB().Set("left").__center = { 300, 500 }
+        DUI.Movers.Apply(PB().MOVERS.left)
+        stub.RunTimers()
+        T.truthy(select(4, clicker("left", 5):GetPoint(1)) ~= before, "it moved")
+        check("left", 5, "after the move")
+        done()
+    end)
+end)
+
+T.test("padbars: spells drag on and off the controller bars, and locked bars need the pick-up key", function()
+    withMouse(function(w)
+        local DUI = mouseSetup(w)
+        local b = clicker("left", 1)
+        b:GetScript("OnReceiveDrag")(b)
+        T.deq(w.picked, { 185 }, "dropped on its slot")
+        b:GetScript("OnDragStart")(b, "LeftButton")
+        T.deq(w.picked, { 185, 185 }, "picked up from its slot")
+        w.locked, w.picked = true, {}
+        stub.FireEvent("CVAR_UPDATE", "lockActionBars", "1")
+        stub.RunTimers()
+        b:GetScript("OnDragStart")(b, "LeftButton")
+        T.deq(w.picked, {}, "locked")
+        b:GetScript("OnReceiveDrag")(b)
+        T.deq(w.picked, { 185 }, "a drop still lands on locked bars")
+        -- A click with a spell on the mouse puts it down, it doesn't cast.
+        w.cursor = "spell"
+        stub.SecureClick(b)
+        T.deq(w.clicks, {}); T.deq(w.placed, { 185 })
+        w.cursor = nil
+        stub.SecureClick(b)
+        T.eq(#w.clicks, 2, "and the next click casts again")
+        done()
+    end)
+end)
+
+T.test("padbars: a set that doesn't show takes no clicks, nor do the bars switched off", function()
+    withMouse(function()
+        local DUI = mouseSetup()
+        T.truthy(clicker("right", 1):IsVisible())
+        DUI:Set("ActionBars", "padBars.sets.right.visible", "hidden")
+        stub.RunTimers()
+        T.falsy(clicker("right", 1):IsVisible())
+        T.truthy(clicker("left", 1):IsVisible())
+        DUI:Set("ActionBars", "padBars.enabled", false)
+        stub.RunTimers()
+        T.falsy(clicker("left", 1):IsVisible())
+        done()
+    end)
+end)
+
+T.test("padbars: the mouse over a click spot lights its picture, shows its tooltip and shades it while down", function()
+    withMouse(function()
+        mouseSetup()
+        withTip(function(tip)
+            local b, f = clicker("left", 1), copy("left", 1)
+            stub.MouseEnter(b)
+            T.eq(tip.shows, "action:185"); T.eq(tip.owner, f)
+            b:GetScript("OnMouseDown")(b, "LeftButton")
+            look()
+            T.eq(stub.actionbars.Skin.GetParts(f).keyDown, true)
+            b:GetScript("OnMouseUp")(b, "LeftButton")
+            T.eq(stub.actionbars.Skin.GetParts(f).keyDown, false)
+            stub.MouseLeave(b)
+            T.falsy(tip:IsShown())
+        end)
+        done()
+    end)
 end)
 
 T.test("padbars: in a fight the hovered button's tooltip follows its slot as the bars change under the mouse", function()
