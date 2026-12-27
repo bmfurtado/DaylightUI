@@ -474,7 +474,7 @@ local function filterValues(def)
 end
 
 -- Aura list rows for one aura row (AuraLists.lua). keyOf(field) is the row's
--- setting for hide | only | boss | maxTime. what = "buffs" | "debuffs" names
+-- setting for hide | only | timed | boss | maxTime. what = "buffs" | "debuffs" names
 -- the icons; only = the row may pick a show-only list (spell ids are matched
 -- there: buffs, or debuffs on an enemy); debuffs on yourself or your group get
 -- the boss and duration rows instead. Extra hidden/disabled rules come in.
@@ -498,6 +498,14 @@ local function auraListRows(keyOf, what, only, dis, hidden, name, enemy)
             desc = what == "buffs" and enemy
                 and "Shows only the buffs on this list, with the filter above still applying. An empty list shows them all. Buffs on an enemy can't be matched, so none show there while a list is picked."
                 or "Shows only the " .. what .. " on this list, with the filter above still applying. An empty list shows them all." }
+    end
+    if keyOf("timed") then
+        items[#items + 1] = { type = "toggle", key = keyOf("timed"),
+            label = "Only " .. (name == "Extra aura" and "extra auras" or what) .. " with a timer", since = "3.3",
+            disabled = dis, hidden = hidden, search = "hide permanent no timer duration time limit",
+            desc = what == "buffs"
+                and "Leaves out buffs that never run out, like paladin auras and mounts. When off, they show with the rest."
+                or "Leaves out debuffs that never run out. When off, they show with the rest." }
     end
     if friendlyDebuffs and keyOf("boss") then
         items[#items + 1] = { type = "toggle", key = keyOf("boss"), label = "Only boss debuffs", since = LIST_SINCE,

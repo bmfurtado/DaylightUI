@@ -25,6 +25,16 @@ B.CLASHES = DUI.InstallerPages.ClashesFor("Quests")   -- the setup guide's list
 
 local function noop() end
 
+-- The game sets every managed frame of its own back to alpha 1 when the whole UI
+-- comes back (Alt+Z, a cinematic), this empty one included. UIParent's hook runs
+-- right after the game's own handler, so it is see-through again at once.
+local function watchUI()
+    UIParent:HookScript("OnShow", function()
+        local f = ObjectiveTrackerFrame
+        if type(f) == "table" then f:SetAlpha(0) end
+    end)
+end
+
 function B.Clash()
     local loaded = C_AddOns and C_AddOns.IsAddOnLoaded
     if type(loaded) ~= "function" then return nil end
@@ -47,6 +57,7 @@ function B.Starve()
     end
     B.starved = true
     DUI.questsOwnTracker = true
+    watchUI()
     return true
 end
 

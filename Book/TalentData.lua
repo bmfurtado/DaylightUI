@@ -97,13 +97,15 @@ local function choicesOf(n)
     if sel and type(n.entryIDs) == "table" and #n.entryIDs > 1 then return n.entryIDs end
 end
 
+local function bought(n) return type(n.ranksPurchased) == "number" and n.ranksPurchased or 0 end
+
 local function readNode(C, configID, id, n)
     local entryID = type(n.activeEntry) == "table" and n.activeEntry.entryID or (type(n.entryIDs) == "table" and n.entryIDs[1]) or nil
     local entry = entryID and call(C.GetEntryInfo, configID, entryID)
     local def = type(entry) == "table" and entry.definitionID and call(C.GetDefinitionInfo, entry.definitionID) or nil
     local spellID = type(def) == "table" and def.spellID or nil
     local name, icon = spellLook(spellID, def)
-    local rank = type(n.ranksPurchased) == "number" and n.ranksPurchased or 0
+    local rank = bought(n)
     local active = type(n.activeRank) == "number" and n.activeRank or rank
     local edges = {}
     for _, e in ipairs(type(n.visibleEdges) == "table" and n.visibleEdges or {}) do
@@ -188,6 +190,60 @@ local function grid(trees, byID, o)
     end
 end
 
+-- A config tree's display groups in order, each talent handed to add(t, id, n)
+-- with the group it belongs to.
+local function eachTalent(C, configID, treeID, add)
+    local groups = call(C.GetGroupDisplayInfoByTreeID, treeID)
+    local mine, order = {}, {}
+    for _, g in ipairs(type(groups) == "table" and groups or {}) do
+        local t = { groupID = g.groupID, name = g.displayName or "", icon = g.icon, order = g.orderIndex or #order, spent = 0, nodes = {} }
+        mine[g.groupID] = t
+        order[#order + 1] = t
+    end
+    table.sort(order, function(a, b) return a.order < b.order end)
+    local whole   -- used when the tree has no display groups
+    for _, id in ipairs(call(C.GetTreeNodes, treeID) or {}) do
+        local n = call(C.GetNodeInfo, configID, id)
+        if type(n) == "table" and n.isVisible ~= false and type(n.posX) == "number" and type(n.posY) == "number" then
+            local t
+            for _, g in ipairs(type(n.groupIDs) == "table" and n.groupIDs or {}) do
+                if mine[g] then t = mine[g] break end
+            end
+            if not t and #order == 0 then
+                whole = whole or { name = "", spent = 0, nodes = {} }
+                t = whole
+            end
+            if t then add(t, id, n) end
+        end
+    end
+    if whole then order[#order + 1] = whole end
+    return order
+end
+
+-- Only the points: { spent, trees = { { name, spent } } }, the same trees and
+-- numbers as TD.Read. For another player's talents, where nothing else is shown.
+-- WoW: Forever only.
+function TD.Points(configID)
+    local C = traits()
+    if DUI.IS_RETAIL or not (C and configID) then return nil end
+    local info = call(C.GetConfigInfo, configID)
+    if type(info) ~= "table" or type(info.treeIDs) ~= "table" then return nil end
+    local out = { trees = {}, spent = 0 }
+    local function add(t, _, n)
+        t.used = true
+        t.spent = t.spent + bought(n)
+    end
+    for _, treeID in ipairs(info.treeIDs) do
+        for _, t in ipairs(eachTalent(C, configID, treeID, add)) do
+            if t.used then
+                out.trees[#out.trees + 1] = t
+                out.spent = out.spent + t.spent
+            end
+        end
+    end
+    return out
+end
+
 -- Returns { configID, trees = { { groupID, name, icon, spent, cols, rows,
 -- nodes = { ... } } }, left, spent, byID = { [nodeID] = node },
 -- currency = { [traitCurrencyID] = points left } }, or nil when there's no
@@ -211,37 +267,14 @@ function TD.Read(configID, opts, unit)
         for _, id in ipairs(type(list) == "table" and list or {}) do pending[id] = true end
     end
     for _, treeID in ipairs(opts.treeID and { opts.treeID } or info.treeIDs) do
-        local groups = call(C.GetGroupDisplayInfoByTreeID, treeID)
-        local mine, order = {}, {}
-        for _, g in ipairs(type(groups) == "table" and groups or {}) do
-            local t = { groupID = g.groupID, name = g.displayName or "", icon = g.icon, order = g.orderIndex or #order, spent = 0, nodes = {} }
-            mine[g.groupID] = t
-            order[#order + 1] = t
-        end
-        table.sort(order, function(a, b) return a.order < b.order end)
-        local whole   -- used when the tree has no display groups
-        for _, id in ipairs(call(C.GetTreeNodes, treeID) or {}) do
-            local n = call(C.GetNodeInfo, configID, id)
-            if type(n) == "table" and n.isVisible ~= false and type(n.posX) == "number" and type(n.posY) == "number" then
-                local t
-                for _, g in ipairs(type(n.groupIDs) == "table" and n.groupIDs or {}) do
-                    if mine[g] then t = mine[g] break end
-                end
-                if not t and #order == 0 then
-                    whole = whole or { name = "", spent = 0, nodes = {} }
-                    t = whole
-                end
-                if t then
-                    local node = readNode(C, configID, id, n)
-                    if pending[id] then node.staged = true end
-                    node.tree = t
-                    t.nodes[#t.nodes + 1] = node
-                    t.spent = t.spent + node.rank
-                    out.byID[id] = node
-                end
-            end
-        end
-        if whole then order[#order + 1] = whole end
+        local order = eachTalent(C, configID, treeID, function(t, id, n)
+            local node = readNode(C, configID, id, n)
+            if pending[id] then node.staged = true end
+            node.tree = t
+            t.nodes[#t.nodes + 1] = node
+            t.spent = t.spent + node.rank
+            out.byID[id] = node
+        end)
         for _, t in ipairs(order) do
             if #t.nodes > 0 then out.trees[#out.trees + 1] = t; t.index = #out.trees; out.spent = out.spent + t.spent end
         end

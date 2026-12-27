@@ -281,11 +281,12 @@ function Shop.CostText(it)
 end
 
 -- How much the player holds of each thing the shelf costs, shown next to the money.
--- The game's shop only shows tokens at the bottom; this shows every cost, items too.
+-- The game's shop only shows tokens at the bottom; this shows items too. What you
+-- hold none of is left out: a vendor can ask for ten different things.
 -- list: the shelf Shop.Items() already read, or nil to read it here.
 function Shop.Wallet(list)
-    if ns.Window.state.sample or not fn(GetMerchantItemCostItem) then return "", {} end
-    local parts, links, seen = {}, {}, {}
+    if ns.Window.state.sample or not fn(GetMerchantItemCostItem) then return "", {}, {}, {} end
+    local parts, links, seen, held = {}, {}, {}, {}
     for _, it in ipairs(list or Shop.Items()) do
         if it.extended then
             for i = 1, MAX_ITEM_COST or 3 do
@@ -299,30 +300,47 @@ function Shop.Wallet(list)
                     elseif C_Item and fn(C_Item.GetItemCount) then
                         have = C_Item.GetItemCount(link, false, false, true)
                     end
-                    if type(have) == "number" then
+                    if type(have) == "number" and have > 0 then
                         parts[#parts + 1] = have .. " |T" .. texture .. ":0:0:0:0:64:64:5:59:5:59|t"
                         links[#links + 1] = link
+                        held[#held + 1] = { link = link, texture = texture, have = have }
                     end
                 end
             end
         end
     end
-    return table.concat(parts, "  "), links, parts
+    return table.concat(parts, "  "), links, parts, held
 end
 
 Shop.WALLET_SEP = "  "
 
+-- The list behind "+3": what you hold that didn't fit in the header.
+local function restTip(b)
+    local Tips = DUI.Tips
+    GameTooltip:SetOwner(b, "ANCHOR_BOTTOM")
+    Tips.Clear()
+    Tips.Title(CURRENCY or L["Currency"])
+    for _, it in ipairs(b.rest) do
+        local name = it.link:match("|h%[(.-)%]|h") or ""
+        Tips.Line("|T" .. it.texture .. ":0:0:0:0:64:64:5:59:5:59|t " .. name, tostring(it.have))
+    end
+    Tips.Flush(GameTooltip)
+    GameTooltip:Show()
+end
+
 -- A hover spot over each piece of the wallet, with that item's or currency's
 -- tooltip (the game's shop shows each currency's, MerchantFrame_ShowCurrencyTooltip).
 -- The text is one right-aligned string, so each spot is placed by measuring
--- what follows it.
+-- what follows it. The spot over "+3" has no link but the rest: what didn't fit.
 local function walletHit(f, i)
     f.walletHits = f.walletHits or {}
     local b = f.walletHits[i]
     if b then return b end
     b = CreateFrame("Button", nil, f)
     b:SetScript("OnEnter", Parts.ItemTip(function(self)
-        if not (GameTooltip and self.link) then return end
+        if not GameTooltip then return end
+        if self.rest then return restTip(self) end
+        if not self.link then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetHyperlink(self.link)
         GameTooltip:Show()
@@ -335,38 +353,93 @@ local function walletHit(f, i)
     return b
 end
 
+-- Width of a text at the header's size, measured on a hidden line.
+local function headerWidth(f, s)
+    if s == "" then return 0 end
+    local m = f.walletMeasure
+    if not m then
+        m = Style.Text(f, Style.SIZE.body, "RIGHT")
+        m:Hide()
+        f.walletMeasure = m
+    end
+    m:SetText(s)
+    local w = m:GetStringWidth()
+    return type(w) == "number" and w or 0
+end
+
+-- The name's full width, also while it is cut short. A name can be secret in a
+-- fight, and then so is its width: nil.
+local function nameWidth(f)
+    local w = fn(f.title.GetUnboundedStringWidth) and f.title:GetUnboundedStringWidth() or nil
+    if type(w) == "nil" then w = f.title:GetStringWidth() end
+    if DUI.IsSecret(w) or type(w) ~= "number" then return nil end
+    return w
+end
+
+Shop.WALLET_GAP = 12       -- between the name, the wallet and the money
+Shop.NAME_UNKNOWN = 140    -- room kept for a name that can't be measured
+
+-- Room the header's icons and the money take on the right.
+local function moneyRoom(f)
+    local now = Shop.MoneyNow()
+    return 40 + (f.headerRoom or 0) + headerWidth(f, DUI.MoneyString and DUI.MoneyString(now) or tostring(now))
+end
+
+-- The name stops before the money and the wallet, and gets the room back on a page
+-- without them. Run again when the header's icons change.
+function Shop.FitHeader()
+    local f = ns.Window.frame
+    if not (f and f.money) then return end
+    DUI.Win.FitHeader(f)
+    if not f.money:IsShown() then return end
+    local room = moneyRoom(f) + Shop.WALLET_GAP
+    local wallet = f.wallet:IsShown() and headerWidth(f, f.wallet:GetText() or "") or 0
+    if wallet > 0 then room = room + wallet + Shop.WALLET_GAP end
+    f.title:SetPoint("RIGHT", f, "RIGHT", -room, 0)
+end
+
+-- As many pieces as fit beside the whole name, in shelf order, then "+3" for the
+-- ones left out. The first always shows: a very long name is cut short for it.
+-- Returns how many pieces are shown.
+local function fitWallet(f, parts)
+    local left = DUI.Win.EDGE + DUI.Win.PORTRAIT + 12
+    local free = ns.Window.PageSize("shop") - left - (nameWidth(f) or Shop.NAME_UNKNOWN) - moneyRoom(f) - 2 * Shop.WALLET_GAP
+    local all = #parts
+    if all < 2 or headerWidth(f, table.concat(parts, Shop.WALLET_SEP)) <= free then return all end
+    local n = all
+    repeat
+        parts[n + 1] = nil
+        n = n - 1
+        parts[n + 1] = "+" .. (all - n)
+    until n == 1 or headerWidth(f, table.concat(parts, Shop.WALLET_SEP)) <= free
+    return n
+end
+
 function Shop.PaintWallet(list)
     local f = ns.Window.frame
     local fs = f and f.wallet
     if not fs then return end
-    local text, links, parts = Shop.Wallet(list)
-    fs:SetText(text)
+    local _, links, parts, held = Shop.Wallet(list)
+    local n = fitWallet(f, parts)
+    fs:SetText(table.concat(parts, Shop.WALLET_SEP))
     Style.InkText(fs, "pop")
-    f.walletMeasure = f.walletMeasure or Style.Text(f, Style.SIZE.body, "RIGHT")
-    local m = f.walletMeasure
-    m:Hide()
-    local function width(s)
-        if s == "" then return 0 end
-        m:SetText(s)
-        local w = m:GetStringWidth()
-        return type(w) == "number" and w or 0
-    end
+    Shop.FitHeader()
+    local function width(s) return headerWidth(f, s) end
     local h = fs:GetStringHeight()
     if type(h) ~= "number" or h <= 0 then h = Style.SIZE.body + 4 end
-    parts = parts or {}
     for i = 1, math.max(#parts, f.walletHits and #f.walletHits or 0) do
-        local link = links[i]
-        if link then
+        if parts[i] then
             local after = table.concat(parts, Shop.WALLET_SEP, i + 1)
             if after ~= "" then after = Shop.WALLET_SEP .. after end
             local b = walletHit(f, i)
-            b.link = link
+            b.link = i <= n and links[i] or nil
+            b.rest = i > n and { unpack(held, n + 1) } or nil
             b:ClearAllPoints()
             b:SetPoint("RIGHT", fs, "RIGHT", -width(after), 0)
             b:SetSize(math.max(1, width(parts[i])), h)
             b:SetShown(fs:IsShown())
         elseif f.walletHits and f.walletHits[i] then
-            f.walletHits[i].link = nil
+            f.walletHits[i].link, f.walletHits[i].rest = nil, nil
             f.walletHits[i]:Hide()
         end
     end
@@ -628,6 +701,7 @@ function Shop.RollMoney(instant)
     local to = Shop.MoneyNow()
     local from = Shop.shown or to
     Shop.shown = to
+    Shop.FitHeader()
     local M = DUI.Motion
     if instant or from == to or not (M and M.On()) then
         fs:SetText(DUI.MoneyString and DUI.MoneyString(to) or tostring(to))

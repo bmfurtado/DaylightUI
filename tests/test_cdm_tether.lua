@@ -371,7 +371,9 @@ test("cdm tether: a lead hung off the layout would loop; any other lead, however
     hangOff(link, UIParent)
     local cycleStart, cycleEnd = lead("test.cycle"), CreateFrame("Frame", nil, UIParent)
     hangOff(cycleStart, cycleEnd)
-    hangOff(cycleEnd, cycleStart)
+    -- The client refuses to close such a ring, so this frame only says it hangs there.
+    cycleEnd.GetNumPoints = function() return 1 end
+    cycleEnd.GetPoint = function() return "TOP", cycleStart, "BOTTOM", 0, 0 end
     local brokenCount = lead("plugin.Test.brokenCount")
     hangOff(brokenCount, pieceFrame(1, 12))
     brokenCount.GetNumPoints = function() error("a plugin's frame that broke") end

@@ -114,7 +114,7 @@ DB.GENERAL_DEFAULTS = {
     damage = { -- the game's damage numbers (DamageText.lua): font and how they burst off the target
         font = "auto", -- "auto" = the font above when gameText is on, else the game's; or any font key
         size = 1, -- size (the game's WorldTextScale_v2; 1 = Forever's default)
-        spread = 0, -- how far they fly sideways (0 = straight up, Forever's default)
+        spread = DUI.ForGame(0, 1), -- how far they fly sideways (0 = straight up); each game's own default
         height = 1, -- how far from the target they start (Forever's default)
         sctFont = "auto", -- the scrolling combat text over you; "auto" = the font above
     },

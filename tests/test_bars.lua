@@ -1461,6 +1461,87 @@ T.test("leave button: leaves the game's bottom-bar stack (any bar showing or hid
     T.eq(b:GetNumPoints(), 1); T.eq(select(2, b:GetPoint(1)), holder("main"), "ours stays")
 end)
 
+-- On a flight, a button moved in unlock mode went back to the game's stack after
+-- every /reload and loading screen while its handle stayed. The
+-- game's experience bar container ends its fade after the loading screen and restacks
+-- the bottom bars (StatusTrackingBarContainerMixin:UpdateShownState), with no event,
+-- and a layout of the player's own still has the button at the game's default.
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("leave button: on the player's own Edit Mode layout a restack with no event can't take it (" .. game .. ")", function()
+        stub.Load({ actionbars = true, game = game == "retail" and "retail" or nil, before = function() ABW.newWorld({}) end })
+        local DUI, b = DaylightUI, MainMenuBarVehicleLeaveButton
+        local key = AB().Park.LEAVE_KEY
+        -- One frame of the game: what runs only while its frame is on screen.
+        local function frame()
+            local w = AB().Park.leaveWatch
+            if w and w:IsVisible() then stub.RunOnUpdate(w, 1 / 60) end
+        end
+        local function at(x, y, why)
+            local p, rel, _, px, py = b:GetPoint(1)
+            T.eq(b:GetNumPoints(), 1, why); T.eq(p, "CENTER", why); T.eq(rel, UIParent, why)
+            T.eq(px, x, why); T.eq(py, y, why)
+        end
+        DUI.DB.Positions()[key] = { 120, -80 }
+        b.systemInfo.isInDefaultPosition = true
+        b.__shown = false
+        stub.FireEvent("PLAYER_ENTERING_WORLD")
+        stub.RunTimers()
+        b:__gameShow()
+        at(120, -80, "the flight starts: at the picked spot")
+        b:__gameStack()
+        T.eq((b:GetPoint(1)), "BOTTOMLEFT", "the game took it")
+        frame()
+        at(120, -80, "back before the frame is drawn")
+        local saved = DUI.DB.Positions()[key]
+        T.eq(saved[1], 120); T.eq(saved[2], -80, "the saved spot is untouched")
+        -- Resting at its spot it isn't placed again, though the client rounds offsets.
+        b:ClearAllPoints(); b:SetPoint("CENTER", UIParent, "CENTER", 120.00001, -80)
+        local moves, plain = 0, b.SetPoint
+        b.SetPoint = function(...) moves = moves + 1; return plain(...) end
+        frame(); frame()
+        b.SetPoint = nil
+        T.eq(moves, 0, "nothing to do: not moved")
+        -- In a fight it waits for the end.
+        stub.EnterCombat()
+        b:__gameStack()
+        frame()
+        T.eq((b:GetPoint(1)), "BOTTOMLEFT", "left alone in a fight")
+        stub.LeaveCombat()
+        frame()
+        at(120, -80, "back after the fight")
+        -- In Edit Mode it's the player's to drag.
+        EditModeManagerFrame:Show()
+        b:__gameStack()
+        frame()
+        T.eq((b:GetPoint(1)), "BOTTOMLEFT", "left alone in Edit Mode")
+        EditModeManagerFrame:Hide()
+        frame()
+        at(120, -80, "back after Edit Mode")
+        -- Never moved: beside bar 1 the same way.
+        DUI.DB.Positions()[key] = nil
+        b:__gameStack()
+        frame()
+        T.eq(select(2, b:GetPoint(1)), holder("main"), "never moved: beside bar 1")
+        T.isnil(b.__shows, "never shown by us"); T.isnil(b.__hides, "never hidden by us")
+        noBlocked()
+    end)
+end
+
+-- The button is one of the game's Edit Mode systems (EditModeSystemMixin:OnSystemLoad):
+-- its SetPoint and ClearAllPoints are Lua that writes Edit Mode's records, with the
+-- widget's own kept as SetPointBase and ClearAllPointsBase.
+T.test("leave button: placed without running the game's Edit Mode code", function()
+    login()
+    local b, ran = MainMenuBarVehicleLeaveButton, 0
+    b.SetPointBase, b.ClearAllPointsBase = b.SetPoint, b.ClearAllPoints
+    b.SetPoint = function(self, ...) ran = ran + 1; return self:SetPointBase(...) end
+    b.ClearAllPoints = function(self) ran = ran + 1; return self:ClearAllPointsBase() end
+    DaylightUI.DB.Positions()[AB().Park.LEAVE_KEY] = { 50, 60 }
+    AB().Park.PlaceLeave()
+    T.eq((b:GetPoint(1)), "CENTER", "moved")
+    T.eq(ran, 0, "with the plain calls")
+end)
+
 T.test("leave button: dressed like bar 1's buttons, the game's wooden art gone", function()
     login()
     local b = MainMenuBarVehicleLeaveButton
@@ -1474,6 +1555,171 @@ T.test("leave button: dressed like bar 1's buttons, the game's wooden art gone",
     AB().Skin.Tick(1)
     T.eq(b:GetNormalTexture():GetAlpha(), 0, "the wood goes again")
     T.isnil(b.__shows, "never shown by us"); T.isnil(b.__hides, "never hidden by us")
+end)
+
+-- Retail's extra action button, as ExtraActionBar.xml and ExtraActionBar.lua make it:
+-- the game's winged art is a texture on the button (style), set again each time it shows.
+local EXTRA_SLOT = 217
+local function extraWorld(opts)
+    opts = opts or {}
+    stub.Load({ actionbars = true, game = opts.game or "retail", before = function()
+        ABW.newWorld({})
+        local bar = CreateFrame("Frame", "ExtraActionBarFrame", UIParent)
+        bar:SetSize(256, 128)
+        local b = CreateFrame("CheckButton", "ExtraActionButton1", bar)
+        bar.button = b
+        b:SetSize(52, 52); b:SetPoint("CENTER", bar, "CENTER", 0, 0)
+        b.isExtra, b.action = true, EXTRA_SLOT
+        b.icon = b:CreateTexture(nil, "BACKGROUND")
+        b.IconMask = b:CreateMaskTexture()
+        b.icon:AddMaskTexture(b.IconMask)
+        b.HotKey = b:CreateFontString(nil, "ARTWORK"); b.HotKey:SetText("s-G")
+        b.Count = b:CreateFontString(nil, "ARTWORK")
+        b.style = b:CreateTexture(nil, "OVERLAY")
+        b.cooldown = CreateFrame("Cooldown", nil, b)
+        local has = HasAction
+        _G.HasAction = function(slot)
+            if slot == EXTRA_SLOT then return not opts.empty end
+            return has(slot)
+        end
+    end, login = not opts.fight })
+    if opts.fight then
+        stub.combat = true
+        stub.FireEvent("PLAYER_LOGIN")
+    end
+    stub.RunTimers()
+    return ExtraActionButton1
+end
+
+T.test("extra action button: dressed like the bars' buttons, the game's art around it gone", function()
+    local b = extraWorld()
+    local Skin = AB().Skin
+    T.truthy(Skin.IsSkinned(b), "Daylight UI's shell and border")
+    T.eq(b.style:GetAlpha(), 0, "the wings are gone")
+    T.eq(Skin.GetParts(b).back:GetAlpha(), 1)
+    T.eq(Skin.GetParts(b).L, Skin.LookFor(nil), "the look every bar shares")
+    T.eq(b.HotKey:GetAlpha(), 0, "the game's cut-off key is gone")
+    T.eq(Skin.GetParts(b).key:GetText(), Skin.Shorten("s-G"), "the key, short, on Daylight UI's label")
+    b.style:SetTexture("Interface\\ExtraButton\\Default")    -- the game, each time it shows
+    b.style:Show()
+    stub.FireEvent("ACTIONBAR_SLOT_CHANGED", EXTRA_SLOT)
+    stub.RunTimers()
+    T.eq(b.style:GetAlpha(), 0, "still gone the next time")
+    T.isnil(b.__shows, "never shown by us"); T.isnil(b.__hides, "never hidden by us")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: empty in Quick Keybind mode, its key still shows", function()
+    local b = extraWorld({ empty = true })
+    local parts = AB().Skin.GetParts(b)
+    T.eq(parts.key:GetAlpha(), 1, "the key you're setting")
+    T.truthy(parts.back:GetAlpha() > 0, "and something to hover")
+end)
+
+T.test("extra action button: after a reload in a fight it's dressed as the fight ends, like the bars", function()
+    local b = extraWorld({ fight = true })
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    stub.combat = false
+    stub.FireEvent("PLAYER_REGEN_ENABLED")
+    stub.RunTimers()
+    T.eq(b.style:GetAlpha(), 0)
+    T.truthy(AB().Skin.IsSkinned(b))
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: Forever has none, so it's left alone", function()
+    local b = extraWorld({ game = "forever" })
+    T.falsy(AB().Skin.IsSkinned(b))
+    T.eq(b.style:GetAlpha(), 1)
+end)
+
+-- Retail's zone ability buttons, as ZoneAbility.xml and ZoneAbility.lua make them: the
+-- game's art is a texture on the frame (Style), and the buttons come from a pool as the
+-- zone gives abilities, in fights too.
+local function zoneWorld(opts)
+    opts = opts or {}
+    local made = {}
+    local function give()
+        local box = ZoneAbilityFrame.SpellButtonContainer
+        local b = CreateFrame("Button", nil, box)
+        b:SetSize(52, 52)
+        b.Icon = b:CreateTexture(nil, "BACKGROUND"); b.Icon:SetTexture(134400)
+        b.Count = b:CreateFontString(nil, "OVERLAY"); b.Count:SetText("2")
+        b.Cooldown = CreateFrame("Cooldown", nil, b)
+        b.ChargeCooldown = CreateFrame("Cooldown", nil, b)
+        local slot = b:CreateTexture(nil, "ARTWORK")
+        b.GetNormalTexture = function() return slot end
+        b.layoutIndex, b.spellID = #made + 1, 436524
+        made[#made + 1] = b
+        ZoneAbilityFrame:Show()
+        return b
+    end
+    stub.Load({ actionbars = true, game = opts.game or "retail", before = function()
+        ABW.newWorld({})
+        local f = CreateFrame("Frame", "ZoneAbilityFrame", UIParent)
+        f:SetSize(256, 128); f:Hide()
+        f.Style = f:CreateTexture(nil, "OVERLAY")
+        f.SpellButtonContainer = CreateFrame("Frame", nil, f)
+        if not opts.none then give() end
+    end })
+    stub.RunTimers()
+    return give, made
+end
+
+T.test("zone ability button: dressed like the bars' buttons, the game's art around it gone", function()
+    local _, made = zoneWorld()
+    local b, Skin = made[1], AB().Skin
+    T.truthy(Skin.IsSkinned(b), "Daylight UI's shell and border")
+    T.eq(ZoneAbilityFrame.Style:GetAlpha(), 0, "the game's art is gone")
+    T.eq(b:GetNormalTexture():GetAlpha(), 0, "and its slot frame")
+    T.eq(Skin.GetParts(b).back:GetAlpha(), 1)
+    T.eq(b.Icon:GetAlpha(), 1, "the icon shows in full")
+    T.eq(b.Count:GetText(), "2", "charges stay the game's")
+    T.eq(Skin.GetParts(b).L, Skin.LookFor(nil), "the look every bar shares")
+    T.isnil(ZoneAbilityFrame.__hides, "never hidden by us")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("zone ability button: one the zone gives later, in a fight, is dressed too", function()
+    local give, made = zoneWorld({ none = true })
+    local Skin = AB().Skin
+    stub.EnterCombat()
+    local first = give()
+    stub.FireEvent("SPELLS_CHANGED")
+    stub.RunTimers()
+    T.truthy(Skin.IsSkinned(first), "on the event")
+    local second = give()            -- no event the bars listen to
+    Skin.Tick(1)
+    T.truthy(Skin.IsSkinned(second), "a second one, by the slow pass")
+    T.eq(ZoneAbilityFrame.Style:GetAlpha(), 0)
+    -- Nothing new: not dressed over and over.
+    local n, plain = 0, Skin.Apply
+    Skin.Apply = function(...) n = n + 1; return plain(...) end
+    Skin.Tick(1); Skin.Tick(1)
+    Skin.Apply = plain
+    T.eq(n, 0, "idle when nothing changed")
+    T.eq(#made, 2)
+    stub.LeaveCombat()
+    noBlocked()
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("zone ability button: follows the bars' button shape and back", function()
+    local _, made = zoneWorld()
+    local parts = AB().Skin.GetParts(made[1])
+    DaylightUI:Set("ActionBars", "look.shape", "circle")
+    stub.RunTimers()
+    T.eq(parts.shape, "circle")
+    DaylightUI:Set("ActionBars", "look.shape", "square")
+    stub.RunTimers()
+    T.isnil(parts.shape)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("zone ability button: left alone on Forever", function()
+    local _, made = zoneWorld({ game = "forever" })
+    T.falsy(AB().Skin.IsSkinned(made[1]))
+    T.eq(ZoneAbilityFrame.Style:GetAlpha(), 1)
 end)
 
 T.test("leave button: a click on a flight keeps the look's highlight (the game swaps it for its own)", function()

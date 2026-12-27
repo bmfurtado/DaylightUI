@@ -6,9 +6,9 @@ local QW = require("questworld")
 
 local QUESTS = { quests = { QW.quest(101, "Wolves", { objectives = { { text = "Wolf slain: 1/8" } } }) } }
 
-local function load()
+local function load(game)
     local world = QW.world(QUESTS)
-    local DUI = stub.Load({ quests = true, before = function() world() end })
+    local DUI = stub.Load({ quests = true, game = game, before = function() world() end })
     stub.FireEvent("PLAYER_ENTERING_WORLD", true, false)
     stub.RunTimers()
     stub.chat = {}
@@ -87,6 +87,47 @@ T.test("watchdog: the game's tracker turned visible is put right quietly, report
     DUI.Watchdog.Look()
     T.eq(lines(), 1, "third time: said")
     T.truthy(said("Another addon"), "no addon to name")
+end)
+
+-- Hiding the whole UI and bringing it back makes the game set its own tracker
+-- frame to alpha 1. That isn't another addon's doing, however often it happens.
+local function hideUI(DUI, times)
+    for i = 1, times do
+        UIParent:Hide()
+        UIParent:Show()
+        T.eq(ObjectiveTrackerFrame:GetAlpha(), 0, "see-through at once, time " .. i)
+        DUI.Watchdog.Look()
+    end
+end
+
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("watchdog: the whole UI hidden and shown again is not another addon (" .. game .. ")", function()
+        local DUI = load(game)
+        hideUI(DUI, 5)
+        T.eq(ObjectiveTrackerFrame:IsMouseEnabled(), false)
+        T.eq(lines(), 0, "nothing said")
+        T.eq(#DUI.Watchdog.Summary(), 0, "nothing in /dui bug")
+        T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    end)
+
+    T.test("watchdog: an addon showing the game's tracker is still reported after the UI was hidden (" .. game .. ")", function()
+        local DUI = load(game)
+        hideUI(DUI, 3)
+        for _ = 1, 3 do
+            ObjectiveTrackerFrame:SetAlpha(1)
+            DUI.Watchdog.Look()
+        end
+        T.eq(lines(), 1)
+        T.truthy(said("Another addon"))
+    end)
+end
+
+T.test("watchdog: the game's own tracker in use comes back with the UI", function()
+    local world = QW.world({ quests = QUESTS.quests, loaded = { "!KalielsTracker" } })
+    stub.Load({ quests = true, before = function() world() end })
+    UIParent:Hide()
+    UIParent:Show()
+    T.eq(ObjectiveTrackerFrame:GetAlpha(), 1, "left to the game")
 end)
 
 T.test("watchdog: the tracker hidden by another addon comes back", function()

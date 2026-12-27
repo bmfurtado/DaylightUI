@@ -690,6 +690,71 @@ T.test("resources: with its own fade, Fade when empty takes it out once it has b
     T.eq(#stub.errors, 0, errors())
 end)
 
+-- The player frame repaints on every health change while it floats, and on any
+-- full update. Neither may reach a row that fades on its own.
+T.test("resources: with its own fade, the player frame coming back leaves the row faded", function()
+    local DUI, ns, Res = login("PALADIN", 3, HOLY)
+    local r, f = Res.rows.holyPower, ns.frames.player
+    set(DUI, "holyPower.anchor", "free")
+    set(DUI, "holyPower.ownFade", true)
+    set(DUI, "holyPower.fade.mode", "ooc")
+    set(DUI, "holyPower.fade.alpha", 0)
+    set(DUI, "holyPower.fade.delay", 1)
+    DUI:Set("UnitFrames", "player.fade.mode", "float")
+    DUI:Set("UnitFrames", "player.fade.alpha", 0)
+    DUI:Set("UnitFrames", "player.fade.delay", 2)
+    stub.RunTimers()
+    -- Runs the fade for a while and returns the most the row showed on the way.
+    local function run(frames)
+        local most = 0
+        DUI.Fade.Step()
+        for _ = 1, frames do
+            stub.RunOnUpdate(DUI.Fade.driver, 1 / 60)
+            most = math.max(most, r.holder:GetAlpha())
+        end
+        return most
+    end
+    for _ = 1, 2 do stub.Advance(5); run(120) end
+    T.near(f:GetAlpha(), 0, 0.01, "the player frame faded")
+    T.near(r.holder:GetAlpha(), 0, 0.01, "the row faded")
+    DUI.Fade.Wake("UnitFrames.player")
+    T.near(run(120), 0, 0.01, "your health changed: only the player frame comes back")
+    T.near(f:GetAlpha(), 1, 0.01, "the player frame is back")
+    ns.UF.UpdateAll(f)
+    T.near(r.holder:GetAlpha(), 0, 0.01, "a full update of the player frame leaves it alone too")
+    -- Still in the player frame's layer, and back in its fade once its own is off.
+    DUI:Set("UnitFrames", "player.strata", "HIGH")
+    stub.RunTimers()
+    T.eq(r.holder:GetFrameStrata(), "HIGH", "follows the player frame's layer")
+    set(DUI, "holyPower.ownFade", false)
+    run(1)
+    T.near(r.holder:GetAlpha(), f:GetAlpha(), 0.01, "back with the player frame")
+    for _ = 1, 2 do stub.Advance(5); run(120) end
+    T.near(r.holder:GetAlpha(), 0, 0.01, "and fades with it")
+    T.eq(#stub.errors, 0, errors())
+end)
+
+T.test("resources: in a fade group, a row on its own leaves the player frame's fade too", function()
+    local DUI, ns, Res = login("PALADIN", 3, HOLY)
+    local r, f = Res.rows.holyPower, ns.frames.player
+    local function inPieces()
+        for _, p in ipairs(f.pieces) do if p == r.holder then return true end end
+        return false
+    end
+    set(DUI, "holyPower.anchor", "free")
+    T.truthy(inPieces(), "no fade of its own: with the player frame")
+    local id = "UnitFrames:" .. Res.Path("holyPower") .. ".fade"
+    local g = DUI.Fade.NewGroup("Bars")
+    DUI.Fade.JoinGroup(g, id)
+    stub.RunTimers()
+    T.falsy(inPieces(), "in a group: out of the player frame's fade")
+    T.truthy(r.fadeArea, "with an area of its own")
+    DUI.Fade.LeaveGroup(g, id)
+    stub.RunTimers()
+    T.truthy(inPieces(), "out of the group: back")
+    T.eq(#stub.errors, 0, errors())
+end)
+
 T.test("resources: in a fade group with its own fade off, Fade when empty and full rest", function()
     local DUI, _, Res = login("PALADIN", 3, { powers = { [P.HolyPower] = 0 }, maxPowers = { [P.HolyPower] = 5 } })
     local r = Res.rows.holyPower

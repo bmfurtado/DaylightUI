@@ -91,10 +91,10 @@ local function listening() return next(listeners) ~= nil or next(users) ~= nil e
 
 -- The points in a talent config's trees, into data. Nothing spent (a low
 -- level player) leaves data with no points.
-local function read(data, configID, unit)
+local function read(data, configID)
     data.points, data.top, data.spec = nil, nil, nil
     local TD = DUI.Book and DUI.Book.TalentData
-    local talents = TD and configID and TD.Read(configID, nil, unit)
+    local talents = TD and configID and TD.Points(configID)
     if not talents then return false end
     if talents.spent <= 0 then return true end
     local points, best, top = {}, 0, nil
@@ -132,7 +132,7 @@ end
 local function readOwn()
     own.at = GetTime()
     local TD = DUI.Book and DUI.Book.TalentData
-    read(own, TD and TD.ConfigID(), "player")
+    read(own, TD and TD.ConfigID())
 end
 
 function Specs.ByGUID(guid)

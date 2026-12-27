@@ -263,17 +263,19 @@ local function layGlow(f, k, growLeft, cut, under, vertical)
     k.cGoldGlow = CreateColor(gold[1], gold[2], gold[3], G.tipAlpha)
 
     -- What runs past full health: from the health bar's end to the end of the
-    -- heal's own bar, fading out.
+    -- heal's own bar, fading out. On an angled end the fade before it stops at
+    -- the frame's cut, a little short of the bar's end, so it starts there.
+    local gap = UF.EndGap(f, growLeft and "left" or "right")
     local reach = (split and f.healsOther or f.heals):GetStatusBarTexture()
     k.spill:ClearAllPoints()
     if vertical then
         k.spill:SetPoint("BOTTOMLEFT", f.health, "TOPLEFT", 0, 0)
         k.spill:SetPoint("TOPRIGHT", reach, "TOPRIGHT", 0, 0)
     elseif growLeft then
-        k.spill:SetPoint("TOPRIGHT", f.health, "TOPLEFT", 0, 0)
+        k.spill:SetPoint("TOPRIGHT", f.health, "TOPLEFT", gap, 0)
         k.spill:SetPoint("BOTTOMLEFT", reach, "BOTTOMLEFT", 0, 0)
     else
-        k.spill:SetPoint("TOPLEFT", f.health, "TOPRIGHT", 0, 0)
+        k.spill:SetPoint("TOPLEFT", f.health, "TOPRIGHT", -gap, 0)
         k.spill:SetPoint("BOTTOMRIGHT", reach, "BOTTOMRIGHT", 0, 0)
     end
     ramp(k.spill, gold, G.spillFrom, G.spillTo, growLeft, vertical)

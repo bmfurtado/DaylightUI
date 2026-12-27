@@ -92,6 +92,38 @@ T.test("damage numbers: an untouched player keeps their own game settings", func
     clear()
 end)
 
+-- Retail's own numbers burst out sideways, so its default spread is 1.
+local RETAIL = {}
+for k, v in pairs(DEFAULTS) do RETAIL[k] = v end
+RETAIL[SPREAD] = "1"
+
+T.test("damage numbers: an untouched retail player keeps the game's own spread", function()
+    local cvars, writes = fakeCVars(RETAIL)
+    local DUI = stub.Load({ game = "retail" })
+    stub.RunTimers()
+    T.eq(#writes, 0, "nothing written at login")
+    T.eq(tonumber(cvars[SPREAD]), 1)
+    T.eq(DUI.DamageText.Preset(), "game")
+    DUI.DamageText.SetPreset("punchy")
+    stub.RunTimers()
+    T.near(tonumber(cvars[SPREAD]), 3, 0.001)
+    DUI.DamageText.SetPreset("game")
+    stub.RunTimers()
+    T.near(tonumber(cvars[SPREAD]), 1, 0.001, "back to the game's own")
+    clear()
+end)
+
+-- An earlier version flattened retail's spread to 0 at login and kept it there.
+T.test("damage numbers: a retail player whose numbers were flattened gets the game's own back", function()
+    local cvars = fakeCVars(RETAIL)
+    cvars[SPREAD] = "0.00"
+    local DUI = stub.Load({ game = "retail", before = function() _G.DaylightUIDB = { damageTextSet = true } end })
+    stub.RunTimers()
+    T.near(tonumber(cvars[SPREAD]), 1, 0.001)
+    T.isnil(DUI.DB.Root().damageTextSet, "and nothing more is written")
+    clear()
+end)
+
 -- Another addon (or the console) left the numbers flying wide. Daylight UI never
 -- changed them, so its own values already match "Game default": picking it must
 -- still put the game's settings back, or the page can't undo the fling.

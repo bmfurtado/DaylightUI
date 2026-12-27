@@ -2985,8 +2985,10 @@ Options.RegisterPage({
               set = function(v) DT.SetPreset(v) end,
               default = function() return "game" end,
               hidden = function() return DT.Has("spread") ~= true end,
-              desc = "Game default sends the numbers straight up. Soft drifts them out to the sides, Punchy flings them wide off the target, "
-                  .. "Clean keeps them tight and close, out of the way in a raid. Moving a slider below makes it Custom." },
+              desc = DUI.ForGame("Game default sends the numbers straight up. Soft drifts them out to the sides, Punchy flings them wide off the target, "
+                  .. "Clean keeps them tight and close, out of the way in a raid. Moving a slider below makes it Custom.",
+                  "Game default drifts the numbers out to the sides. Punchy flings them wide off the target, "
+                  .. "Clean keeps them tight and close, out of the way in a raid. Moving a slider below makes it Custom.") },
             { type = "dropdown", key = "damage.font", label = "Damage number font", choices = damageFontChoices, fallback = "auto",
               preview = "font", fetch = function(key)
                   if key == "auto" then return DUI.GameFonts.DamageWanted() or DUI.GameFonts.ClientFont() end
@@ -2998,7 +3000,8 @@ Options.RegisterPage({
             motion("size", "Damage number size", 0.5, 2.5, "How big the numbers are. 1 is the game's own size."),
         } },
         { label = "Motion", desc = "The game's own settings for how the numbers leave the target.", items = {
-            motion("spread", "Damage number spread", 0, 5, "How far the numbers fly out to the sides. At 0 they go straight up, the game's own way."),
+            motion("spread", "Damage number spread", 0, 5, DUI.ForGame("How far the numbers fly out to the sides. At 0 they go straight up, the game's own way.",
+                "How far the numbers fly out to the sides. 1 is the game's own way, at 0 they go straight up.")),
             -- The game moves only numbers that fly out sideways: at spread 0 it
             -- ignores the start distance.
             motion("height", "Damage number start distance", 0, 5,

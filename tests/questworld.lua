@@ -343,6 +343,15 @@ function QW.world(spec)
         otf.Header:EnableMouse(true)
         otf.Header.MinimizeButton = CreateFrame("Button", nil, otf.Header)
         CreateFrame("Frame", "QuestTimerFrame", otf):EnableMouse(true)
+        -- It is a managed frame (RightManagedFrameTemplate). When UIParent hides
+        -- and shows, its own scripts (Blizzard_UIParent/UIParent.lua) fire these
+        -- events, and ManagedFrameSystem.lua answers by setting every shown managed
+        -- frame's alpha to 0 and back to 1.
+        local reg = EventRegistry
+        UIParent:SetScript("OnShow", function() reg:TriggerEvent("UI.TopLevelParentShown") end)
+        UIParent:SetScript("OnHide", function() reg:TriggerEvent("UI.TopLevelParentHidden") end)
+        reg:RegisterCallback("UI.TopLevelParentShown", function() otf:SetAlpha(1) end, otf)
+        reg:RegisterCallback("UI.TopLevelParentHidden", function() otf:SetAlpha(0) end, otf)
         if s.map then QW.map() end
     end
 end

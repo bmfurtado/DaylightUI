@@ -439,3 +439,227 @@ T.test("glow tip: a heal that fits shows no gold, though a gradient ignores its 
     T.eq(seen(), 1, "overheals: gold")
     T.eq(#stub.errors, 0, table.concat(stub.errors, "\n"))
 end)
+
+-- ---- Where a heal starts ----
+-- What shows of a texture, worked out from its anchors, its bar's value and its
+-- masks. The masks are straight lines: "slant" keeps what lies before the
+-- line, "trail" what lies past it, each in the outer quarter of the image.
+
+local rectOf
+local function put(r, point, x, y)
+    if point:find("LEFT") then r.l = x elseif point:find("RIGHT") then r.r = x end
+    if point:find("TOP") then r.t = y elseif point:find("BOTTOM") then r.b = y end
+end
+function rectOf(f, w)
+    if w == f then return { l = 0, r = f:GetWidth(), t = f:GetHeight(), b = 0 } end
+    local bar = w.__parent
+    if bar and rawget(bar, "__fill") == w then
+        local r = rectOf(f, bar)
+        local lo, hi, v = stub.Plain(bar.__min) or 0, stub.Plain(bar.__max) or 1, stub.Plain(bar.__value) or 0
+        local len = (r.r - r.l) * math.max(0, math.min(1, (v - lo) / (hi - lo)))
+        if bar.__reverse then r.l = r.r - len else r.r = r.l + len end
+        return r
+    end
+    local r = {}
+    for _, p in ipairs(w.__points) do
+        local rel = p[2] or bar
+        local o = rectOf(f, rel)
+        if p[1] == "ALL" then return o end
+        local at = {}
+        at.x = p[3]:find("LEFT") and o.l or o.r
+        at.y = p[3]:find("TOP") and o.t or o.b
+        put(r, p[1], at.x + p[4], at.y + p[5])
+    end
+    r.l = r.l or r.r - w.__w
+    r.r = r.r or r.l + w.__w
+    r.t = r.t or r.b + w.__h
+    r.b = r.b or r.t - w.__h
+    return r
+end
+
+-- One mask as a test of a point.
+local function maskTest(f, m)
+    local kind, side, size = tostring(m.__texture):match("mask%-(%a+)%-([rl])%-sharp%-?(%d*)%.png$")
+    if not kind then return nil end   -- a blanked mask cuts nothing
+    local r = rectOf(f, m)
+    local w = r.r - r.l
+    local cut, half = w / 4, w / (tonumber(size) or 256) / 2
+    local black = m.__wrap == "CLAMPTOBLACKADDITIVE"
+    return function(x, y)
+        if black and (x < r.l or x > r.r or y < r.b or y > r.t) then return false end
+        -- Past the image its last pixels carry on.
+        x = math.max(r.l + half, math.min(r.r - half, x))
+        local down = math.max(0, math.min(1, (r.t - y) / (r.t - r.b)))
+        if kind == "slant" and side == "r" then return x <= r.r - cut * down end
+        if kind == "slant" then return x >= r.l + cut * down end
+        if side == "r" then return x >= r.l + cut * (1 - down) end
+        return x <= r.r - cut * (1 - down)
+    end
+end
+
+-- A texture as a test of a point, or nil when it isn't shown.
+local function textureTest(f, tex)
+    local bar = tex.__parent
+    while bar and bar ~= f do
+        if not bar:IsShown() then return nil end
+        bar = bar.__parent
+    end
+    local r = rectOf(f, tex)
+    if r.r - r.l <= 0 then return nil end
+    local tests = {}
+    for _, m in ipairs(tex.__masks or {}) do tests[#tests + 1] = maskTest(f, m) end
+    return function(x, y)
+        if x < r.l or x > r.r then return false end
+        for _, t in ipairs(tests) do
+            if not t(x, y) then return false end
+        end
+        return true
+    end
+end
+
+-- The heal's visible textures: each stretch, its wedge, and the piece over the
+-- frame's own cut.
+local function healPieces(f)
+    local list = {}
+    for _, s in ipairs({ f.heals, f.healsOther }) do
+        for _, bar in ipairs({ s, s.wedge, s.lip or s }) do list[#list + 1] = fillOf(bar) end
+    end
+    return list
+end
+
+-- Across height y, from the health's side outward: where the pieces start and
+-- end, and how much between the two is bare. out: 1 rightward, -1 leftward.
+local STEP = 0.1
+local function spanOf(f, pieces, y, out)
+    local w = f:GetWidth()
+    local first, last, bare, run = nil, nil, 0, 0
+    local tests = {}
+    for _, tex in ipairs(pieces) do tests[#tests + 1] = textureTest(f, tex) end
+    for i = 0, (w + 160) / STEP do
+        local x = -80 + i * STEP
+        if out < 0 then x = w - x end
+        local on = false
+        for _, t in ipairs(tests) do
+            if t(x, y) then on = true break end
+        end
+        if on then
+            first = first or x
+            last, bare, run = x, bare + run, 0
+        elseif first then
+            run = run + STEP
+        end
+    end
+    return first, last, bare
+end
+
+local function laid(spec, cfg, colors, u, game)
+    local _, ns = stub.Load({ module = true, login = false, game = game })
+    ns.UF.colors = colors
+    local f = ns.UF.Create(spec)
+    ns.UF.Layout(f, cfg, ns.DEFAULTS.playerText)
+    -- The client tells the heal bars how long the health bar is.
+    local r = rectOf(f, f.health)
+    f.health:GetScript("OnSizeChanged")(f.health, r.r - r.l, r.t - r.b)
+    stub.HealCalc()
+    stub.units[spec.unit] = u
+    ns.UF.UpdateAll(f, true)
+    return f, ns, r
+end
+
+local function with(more)
+    local cfg = {}
+    for k, v in pairs(PCFG) do cfg[k] = v end
+    for k, v in pairs(more) do cfg[k] = v end
+    return cfg
+end
+
+local ENDS = {
+    { "rightward", PLAYER, {}, 1 },
+    { "rightward, flipped", PLAYER, { slantUnder = true }, 1 },
+    { "rightward, both ends", PLAYER, { slantOuter = true, slantUnder = true }, 1 },
+    { "rightward, a tall power bar", PLAYER, { slantUnder = true, powerHeight = 24 }, 1 },
+    { "leftward", TARGET, {}, -1 },
+    { "leftward, both ends", TARGET, { slantOuter = true, slantUnder = true, slantUnderOuter = true }, -1 },
+    { "reversed", PLAYER, { slantOuter = true, reverseFill = true }, -1 },
+}
+
+local function checkStart(case, colors, health, incoming, mine, game)
+    local name, spec, more, out = case[1], case[2], case[3], case[4]
+    local f, _, r = laid(spec, with(more), colors, unit(health, incoming, mine), game)
+    local px = DaylightUI.Pixel.Px(f, 1)
+    local h = r.t - r.b
+    for _, y in ipairs({ r.t - 0.1 * h, r.t - 0.5 * h, r.t - 0.9 * h }) do
+        local what = string.format("%s, %d health, %d heal, height %.1f", name, health, incoming, y)
+        local _, healthEnd = spanOf(f, { fillOf(f.health) }, y, out)
+        local start, stop, bare = spanOf(f, healPieces(f), y, out)
+        T.truthy(start, what .. ": the heal shows")
+        T.truthy(math.abs(start - healthEnd) <= 1.6 * px,
+            string.format("%s: starts at %.1f, the health ends at %.1f", what, start, healthEnd))
+        T.truthy(bare <= 2 * STEP, string.format("%s: %.1f bare inside the heal", what, bare))
+        -- No stray piece past the heal's own end.
+        T.truthy((stop - healthEnd) * out <= (r.r - r.l) * incoming / 100 + 10, what .. ": ends where the heal does")
+    end
+    for _, tex in ipairs(healPieces(f)) do T.truthy(tex:GetNumMaskTextures() <= 3, name .. ": three masks at most") end
+    T.eq(#stub.errors, 0, table.concat(stub.errors, "\n"))
+    return f
+end
+
+T.test("a heal starts along the health's angled end with no gap, at full health and below", function()
+    for _, case in ipairs(ENDS) do
+        for _, health in ipairs({ 100, 99, 60 }) do
+            checkStart(case, nil, health, 25)
+        end
+        checkStart(case, nil, 100, 3)
+        checkStart(case, nil, 60, 3)
+    end
+end)
+
+T.test("a heal starts along the health's angled end on retail too", function()
+    checkStart(ENDS[1], nil, 100, 25, nil, "retail")
+    checkStart(ENDS[5], nil, 60, 25, nil, "retail")
+end)
+
+T.test("your heals apart, or in Flow: both stretches join along the angle at full health", function()
+    for _, case in ipairs({ ENDS[1], ENDS[2], ENDS[5] }) do
+        for _, mine in ipairs({ 0, 12, 24 }) do
+            checkStart(case, { ownHealPaint = "custom" }, 100, 24, mine)
+        end
+        checkStart(case, { healStyle = "flow" }, 100, 24)
+    end
+end)
+
+T.test("Overheal off: nothing of a heal shows past an angled end at full health", function()
+    for _, case in ipairs({ ENDS[1], ENDS[2], ENDS[5] }) do
+        local f, ns, r = laid(case[2], with(case[3]), nil, unit(100, 25))
+        T.truthy(f.heals.lip and f.heals.lip:IsShown(), "on: the piece over the frame's cut shows")
+        ns.UF.colors = { overheal = false }
+        ns.UF.LayoutPrediction(f)
+        ns.UF.UpdatePrediction(f)
+        T.falsy(f.heals.lip:IsShown(), case[1])
+        T.isnil((spanOf(f, healPieces(f), (r.t + r.b) / 2, case[4])), case[1])
+    end
+end)
+
+T.test("a square end makes no extra piece and the heal starts right at the health", function()
+    local f, _, r = laid(SQUARE, SCFG, nil, unit(60, 20))
+    T.isnil(f.heals.lip); T.falsy(f.heals.wedge:IsShown())
+    local y = (r.t + r.b) / 2
+    local _, healthEnd = spanOf(f, { fillOf(f.health) }, y, 1)
+    T.near((spanOf(f, healPieces(f), y, 1)), healthEnd, 2 * STEP)
+end)
+
+T.test("glow tip: the gold past full health starts where the health's angled end is cut", function()
+    for _, case in ipairs(ENDS) do
+        local f, _, r = laid(case[2], with(case[3]), { healStyle = "glow" }, unit(100, 25))
+        local out = case[4]
+        local _, cut, under = DaylightUI.Style.GetFillAngle(f.health)
+        local _, rel, _, x = f.healLook.spill:GetPoint(1)
+        T.eq(rel, f.health)
+        for _, down in ipairs({ 0.1, 0.5, 0.9 }) do
+            local _, healthEnd = spanOf(f, { fillOf(f.health) }, r.t - down * (r.t - r.b), out)
+            local start = (out > 0 and r.r or r.l) + x - out * cut * (under and 1 - down or down)
+            T.truthy(math.abs(start - healthEnd) <= DaylightUI.Pixel.Px(f, 1),
+                string.format("%s: gold from %.1f, the health ends at %.1f", case[1], start, healthEnd))
+        end
+    end
+end)

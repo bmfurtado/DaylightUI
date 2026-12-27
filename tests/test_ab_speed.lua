@@ -252,3 +252,72 @@ T.test("ab speed: a totem's time key changes exactly when its text does", functi
     T.eq(Totems.TimeKey(nil), 0)
     T.eq(Totems.Time(nil), "")
 end)
+
+-- A cooldown event painted every shown button, the empty ones too: on a hunter's
+-- or a new character's bars that's most of them, several times a second in a fight.
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("ab speed: a cooldown paints no slot that is still empty, every filled one, and a new one at once (" .. game .. ")", function()
+        stub.Load({ game = game, actionbars = true, before = function()
+            ABW.newWorld({ slots = { [1] = { texture = "a", spellID = 11 } } })
+            if game == "retail" then
+                -- The mark for passive spells, from a game file the tests don't have.
+                stub.TEMPLATES.SpellTypeIconOverlayTemplate = function(f)
+                    f.Attach, f.Update = function() end, function() end
+                end
+            end
+        end })
+        local B = stub.actionbars.Buttons
+        stub.RunTimers()
+        cooldowns()
+        local painted, real = {}, B.Paint
+        B.Paint = function(b, names)
+            if not names or names.cooldown then painted[b] = (painted[b] or 0) + 1 end
+            return real(b, names)
+        end
+        local one, two = btn("main", 1), btn("main", 2)
+        local function sweeps(b) return b.cooldown.__duration ~= nil or b.cooldown.__cooldown ~= nil end
+        stub.EnterCombat()
+        stub.RunTimers()
+        painted = {}
+        cooldowns(); cooldowns()
+        stub.FireEvent("SPELL_UPDATE_CHARGES"); stub.RunTimers()
+        T.eq(painted[one], 3, "the filled slot, each time")
+        painted[one] = nil
+        T.isnil(next(painted), "and no empty one")
+
+        -- Filled mid-fight, its cooldown already running.
+        stub.slots[2] = { texture = "b", spellID = 12, cooldown = true }
+        stub.FireEvent("ACTIONBAR_SLOT_CHANGED", 2)
+        T.truthy(sweeps(two), "a new action has its sweep at once")
+        -- Emptied while it runs.
+        stub.slots[2] = nil
+        stub.FireEvent("ACTIONBAR_SLOT_CHANGED", 2)
+        T.falsy(sweeps(two), "an emptied one lost it at once")
+
+        -- Filled or emptied with no word of the slot: the next cooldown sees it.
+        stub.slots[2] = { texture = "b", spellID = 12, cooldown = true }
+        cooldowns()
+        T.truthy(sweeps(two), "filled")
+        stub.slots[2] = nil
+        cooldowns()
+        T.falsy(sweeps(two), "emptied")
+
+        -- The bar pages: the same button, another slot, and back.
+        stub.slots[14] = { texture = "c", spellID = 13, cooldown = true }
+        -- In a fight the game's secure code writes the page, so not blocked.
+        local function page(slot)
+            stub.combat = false
+            two:SetAttribute("action", slot)
+            stub.combat = true
+        end
+        page(14)
+        cooldowns()
+        T.truthy(sweeps(two), "paged to a filled slot")
+        page(2)
+        cooldowns()
+        T.falsy(sweeps(two), "and back to its empty one")
+        B.Paint = real
+        stub.LeaveCombat()
+        T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    end)
+end

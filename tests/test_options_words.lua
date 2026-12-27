@@ -108,6 +108,8 @@ local ALLOW = {
         "the game's own menu",
     ["The talking head's spot is kept by the game's Edit Mode, and you're on an Edit Mode layout of your own: move it there (Esc > Edit Mode)."] =
         "the game's own menu",
+    ["The extra action button's spot is kept by the game's Edit Mode, and you're on an Edit Mode layout of your own: move it there (Esc > Edit Mode)."] =
+        "the game's own menu",
     ["The profile this character uses while the game's controller UI is on (Settings > Gameplay > Gamepad). Turning it on or off asks to switch. With None, it uses the same profile as without it."] =
         "the game's own settings",
     ["controller mode is on; turn it off (Options > Controller), install, then turn it back on"] =

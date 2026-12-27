@@ -1,7 +1,8 @@
 -- Aura lists: named lists of spells shared by every unit frame, like ElvUI's
 -- filters. A "hide" list leaves its spells off a row, a "show only" list makes
 -- the row show nothing else. Each aura row picks one of each (and debuff rows
--- can also show only boss debuffs or leave out long ones).
+-- can also show only boss debuffs or leave out long ones). Any row can leave
+-- out auras that never run out.
 --
 -- The client's aura containers do the matching (candidateFilters), so no aura
 -- is ever read in a fight. They change a group's filters in place, so a list
@@ -117,13 +118,15 @@ end
 function AL.FromRow(cfg, kind)
     cfg = type(cfg) == "table" and cfg or {}
     return { hide = cfg[kind .. "Hide"], only = cfg[kind .. "Only"],
-             boss = cfg[kind .. "Boss"] == true, maxTime = tonumber(cfg[kind .. "MaxTime"]) or 0 }
+             boss = cfg[kind .. "Boss"] == true, maxTime = tonumber(cfg[kind .. "MaxTime"]) or 0,
+             timed = cfg[kind .. "Timed"] == true }
 end
 
 -- A party or raid aura group's picks (auras.debuffs, auras.x1...).
 function AL.FromGroup(g)
     g = type(g) == "table" and g or {}
-    return { hide = g.hide, only = g.only, boss = g.boss == true, maxTime = tonumber(g.maxTime) or 0 }
+    return { hide = g.hide, only = g.only, boss = g.boss == true, maxTime = tonumber(g.maxTime) or 0,
+             timed = g.timed == true }
 end
 
 -- The candidate filters for group g of container c, from the group's own
@@ -153,6 +156,9 @@ function AL.Filters(c, g)
         local t = tonumber(p.maxTime) or 0
         if t > 0 then cand.maxDuration, any = t, true end
     end
+    -- The client's duration limit always drops auras that never run out, so a
+    -- limit nothing reaches drops only those.
+    if p and p.timed and not cand.maxDuration then cand.maxDuration, any = math.huge, true end
     return any and cand or nil
 end
 
@@ -162,7 +168,8 @@ local version = 0
 
 local function sigOf(p)
     if not p then return "" end
-    return table.concat({ tostring(p.hide), tostring(p.only), tostring(p.boss), tostring(p.maxTime), version }, "|")
+    return table.concat({ tostring(p.hide), tostring(p.only), tostring(p.boss), tostring(p.maxTime),
+                          tostring(p.timed), version }, "|")
 end
 
 local groupsOfKind

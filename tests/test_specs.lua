@@ -243,3 +243,48 @@ T.test("specs: retail asks for no inspects of its own", function()
     T.isnil(DaylightUI.Specs.Of("party1"))
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
+
+-- Each answer used to read every talent's name, icon, rule and arrows as the
+-- talents page does, when only the points are used.
+T.test("specs: an answer reads the points and nothing else, with the talents page's numbers", function()
+    login()
+    DaylightUI.Specs.Listen("test", true)
+    local TD, config = DaylightUI.Book.TalentData, Constants.TraitConsts.INSPECT_TRAIT_CONFIG_ID
+    local extra, undo = 0, {}
+    for _, at in ipairs({ { C_Traits, "GetEntryInfo" }, { C_Traits, "GetDefinitionInfo" }, { C_Traits, "GetConditionInfo" },
+        { C_Traits, "GetTreeCurrencyInfo" }, { C_Spell, "GetSpellName" }, { C_Spell, "GetSpellTexture" } }) do
+        local t, k = at[1], at[2]
+        local real = t[k]
+        T.eq(type(real), "function", k)
+        t[k] = function(...) extra = extra + 1; return real(...) end
+        undo[#undo + 1] = function() t[k] = real end
+    end
+    local trees = { { 5, 46, 0 }, { 20, 20, 11 }, { 0, 0, 3 }, { 0, 0, 0 } }
+    for i, points in ipairs(trees) do
+        BW.trees[IW.CONFIG] = tree(points[1], points[2], points[3])
+        stub.units.target = someone(i)
+        NotifyInspect("target")
+        answer(i)
+    end
+    T.eq(extra, 0, "names, icons, rules and points left")
+    for _, f in ipairs(undo) do f() end
+    for i, points in ipairs(trees) do
+        BW.trees[IW.CONFIG] = tree(points[1], points[2], points[3])
+        local e, full = DaylightUI.Specs.ByGUID("Player-90" .. i), TD.Read(config)
+        T.truthy(e, "answer " .. i)
+        if full.spent == 0 then
+            T.isnil(e.points, "nothing spent")
+        else
+            local best, top, tie = 0, nil, false
+            T.eq(#e.points, #full.trees)
+            for k, t in ipairs(full.trees) do
+                T.eq(e.points[k], t.spent, "answer " .. i .. ", tree " .. k)
+                if t.spent > best then best, top, tie = t.spent, k, false elseif t.spent == best then tie = true end
+            end
+            if tie then top = nil end
+            T.eq(e.top, top)
+            T.eq(e.spec, top and full.trees[top].name)
+        end
+    end
+    clean()
+end)

@@ -168,6 +168,86 @@ T.test("a deleted list reads as none; built-in lists are only emptied", function
     T.isnil(AL.Ids("hidden"))
 end)
 
+-- Only auras with a timer: every frame's rows, in both games.
+local TIMED_FRAMES = { "targetAuras", "focusAuras", "playerAuras", "petAuras", "personal.auras" }
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("only auras with a timer (" .. game .. "): off for everyone, then permanent ones leave the target's rows", function()
+        local DUI, ns = stub.Load({ module = true, game = game == "retail" and "retail" or nil })
+        local frames = { unpack(TIMED_FRAMES) }
+        if game == "retail" then frames[#frames + 1] = "bossAuras"; frames[#frames + 1] = "arenaAuras" end
+        for _, key in ipairs(frames) do
+            T.eq(DUI:Get("UnitFrames", key .. ".debuffTimed"), false, key)
+            T.eq(DUI:Get("UnitFrames", key .. ".buffTimed"), false, key)
+        end
+        local set = ns.auras
+        local buffs, mine = set.buffs.__groups.buffs or set.buffs.__groups.all, set.debuffs.__groups.mine
+        local aura = { spellId = 465, harmful = false, duration = 0 }
+        local long = { spellId = 1243, harmful = false, duration = 7200 }
+        local curse = { spellId = 99, harmful = true, duration = 0, mine = true }
+        local dot = { spellId = 589, harmful = true, duration = 18, mine = true }
+        T.eq(shows(buffs, MEMBER, aura), true, "shown until switched on")
+        T.eq(shows(mine, ENEMY, curse), true)
+
+        DUI:Set("UnitFrames", "targetAuras.buffTimed", true)
+        T.eq(shows(buffs, MEMBER, aura), false, "a permanent buff leaves")
+        T.eq(shows(buffs, ENEMY, aura), false, "an enemy's too")
+        T.eq(shows(buffs, MEMBER, long), true, "a two hour buff has a timer")
+        T.eq(shows(mine, ENEMY, curse), true, "the debuffs have their own switch")
+
+        DUI:Set("UnitFrames", "targetAuras.debuffTimed", true)
+        for key, g in pairs(set.debuffs.__groups) do
+            T.eq(g.opts.candidateFilters.maxDuration, math.huge, "debuff group " .. key)
+        end
+        T.eq(shows(mine, ENEMY, curse), false)
+        T.eq(shows(mine, ENEMY, dot), true)
+
+        DUI:Set("UnitFrames", "targetAuras.buffTimed", false)
+        T.eq(shows(buffs, MEMBER, aura), true, "back at once when switched off")
+        T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    end)
+end
+
+T.test("only auras with a timer on your own rows, made after the switch was on", function()
+    local DUI, ns = setup()
+    DUI:Set("UnitFrames", "playerAuras.buffTimed", true)
+    DUI:Set("UnitFrames", "playerAuras.buffs", true)
+    for key, g in pairs(ns.playerAuras.buffs.__groups) do
+        T.eq(shows(g, MEMBER, { spellId = 465, harmful = false, duration = 0, mine = true }), false, key)
+        T.eq(shows(g, MEMBER, { spellId = 774, harmful = false, duration = 12, mine = true }), true, key)
+    end
+end)
+
+T.test("only auras with a timer on group tiles, and a longest time still wins", function()
+    local _, ns = setup()
+    local f, set = tile(ns)
+    ns.AuraGroups.Place(set, f, groupCfg({ buffs = { timed = true }, debuffs = { timed = true, maxTime = 60 } }), BOX)
+    local b, d = set.buffs.__groups.all, set.debuffs.__groups.all
+    T.eq(shows(b, MEMBER, { spellId = 465, harmful = false, duration = 0 }), false)
+    T.eq(shows(b, MEMBER, { spellId = 774, harmful = false, duration = 12 }), true)
+    T.eq(d.opts.candidateFilters.maxDuration, 60)
+end)
+
+T.test("only auras with a timer: a row for debuffs and buffs on every page that has them", function()
+    local DUI = stub.Load({ module = true, game = "retail" })
+    local want = {}
+    for _, key in ipairs(TIMED_FRAMES) do want[key .. ".debuffTimed"], want[key .. ".buffTimed"] = true, true end
+    for _, key in ipairs({ "bossAuras", "arenaAuras" }) do want[key .. ".debuffTimed"], want[key .. ".buffTimed"] = true, true end
+    for _, f in ipairs({ "party", "raid" }) do
+        for _, g in ipairs({ "debuffs", "buffs", "x1" }) do want[f .. ".auras." .. g .. ".timed"] = true end
+    end
+    for _, page in DUI.Options.Pages() do
+        for _, group in ipairs(page.groups or {}) do
+            for _, item in ipairs(group.items or {}) do
+                if item.key then
+                    want[item.key] = nil
+                    T.falsy(item.key:find("%.cc%.timed$"), "crowd control always has a timer")
+                end
+            end
+        end
+    end
+    T.isnil(next(want), "no row for " .. tostring(next(want)))
+end)
+
 -- ---------------------------------------------------------------------
 -- A plugin's own row (DaylightUI.API 1.25: me.AuraRow)
 -- ---------------------------------------------------------------------

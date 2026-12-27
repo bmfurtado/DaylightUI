@@ -419,6 +419,35 @@ end
 -- out, when its spot has settled. Many calls collapse into one pass.
 Bars.PaintBacksSoon = DUI.Soon(function() DUI.SafeCall(Bars.PaintBacks) end)
 
+-- Retail's extra action button wears the look all bars share. The art around it is a
+-- texture on the button that the game only ever sets and shows, so its alpha sticks.
+-- Forever has the button's frame but never uses it.
+function Bars.SkinExtra()
+    local b = _G.ExtraActionButton1
+    if not DUI.IS_RETAIL or type(b) ~= "table" then return end
+    if type(b.style) == "table" and b.style.SetAlpha then b.style:SetAlpha(0) end
+    ns.Skin.SetBar(b, "extra")
+    ns.Skin.Apply(b)
+end
+
+-- Retail's zone ability buttons, in the same look. The game makes one the first time a
+-- zone needs it, in fights too, so fresh = dress only those not dressed yet. That runs
+-- on Skin's slow pass. They're plain buttons, so dressing them in a fight is allowed.
+function Bars.SkinZone(fresh)
+    local f = DUI.IS_RETAIL and _G.ZoneAbilityFrame
+    local box = type(f) == "table" and f.SpellButtonContainer
+    if type(box) ~= "table" or (fresh and not f:IsShown()) then return end
+    if type(f.Style) == "table" then f.Style:SetAlpha(0) end
+    for i = 1, box:GetNumChildren() do
+        local b = select(i, box:GetChildren())
+        if type(b.Icon) == "table" and not (fresh and ns.Skin.IsSkinned(b))
+            and not (InCombatLockdown() and b:IsProtected()) then
+            ns.Skin.SetBar(b, "extra")
+            ns.Skin.Apply(b)
+        end
+    end
+end
+
 function Bars.SkinAll()
     DUI.SafeCall(Bars.PaintBacks)
     for _, def in ipairs(Bars.DEFS) do
@@ -430,6 +459,8 @@ function Bars.SkinAll()
         end
     end
     ns.Park.SkinLeave()
+    DUI.SafeCall(Bars.SkinExtra)
+    DUI.SafeCall(Bars.SkinZone)
     ns.PadSkin.Apply()
 end
 
@@ -550,6 +581,10 @@ function Bars.Enable(mod)
     -- registered, and with the info panel off there would be none.
     DUI.EditMode.Add("actionbars", function() end)
     DUI.EditMode.Add("extra", Bars.FillExtra, Bars.ExtraCurrent)
+    DUI.GameMovers.SetEditHome("ExtraAbilityContainer", function()
+        local d = ns.Shape.Defaults().extra
+        return d.point, d.rel or d.point, d.x, d.y
+    end)
     DUI.EditMode.Add("totem", ns.Totems.FillLayout, ns.Totems.LayoutCurrent)
     DUI.EditMode.Add("leave", ns.Park.FillLayout, ns.Park.LayoutCurrent)
     DUI.SafeCall(ns.Hide.Movers, mod.db)     -- bag bar and micro menu in unlock mode

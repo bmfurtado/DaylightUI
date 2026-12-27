@@ -955,6 +955,7 @@ function Plate.Layout(p)
     Plate.ApplyScale(p)
     Plate.Anchor(p)
     local nameOnly = Plate.NameOnly(p, c)
+    if p.unit then Plate.ListenBar(p, nameOnly) end
     -- Enemy pet or totem: a round badge instead of the bar and name, or a slim bar
     -- with its portrait.
     local kind = ns.Minion.Is(p, c)
@@ -3810,6 +3811,11 @@ function Plate.OnEvent(p, event, unit, ...)
             p.retryName = nil
             queueContent(p)
         end
+        -- Just a name: no bar to fill. Showing one fills it afresh (Plate.UpdateAll).
+        if p.barDeaf then
+            if p.hurtHeld then Plate.UpdateHurtBar(p) end
+            return
+        end
         if event == "UNIT_MAXHEALTH" then Plate.UpdateHealthMax(p) end
         Plate.UpdateHealth(p)
         -- The heal and absorb bars only follow the max (their amounts have their own
@@ -3876,14 +3882,34 @@ end
 local function listen(p, unit)
     p:UnregisterAllEvents()
     p.powerEvents = nil -- the power bar's own, re-registered by Power.Refresh
-    for event in pairs(Plate.UNIT_EVENTS) do
+    p.barDeaf = Plate.NameOnly(p, Plate.Cfg(p))
+    for event, what in pairs(Plate.UNIT_EVENTS) do
         if event == "UNIT_FACTION" then -- your own changing counts too (a duel, PvP), as on the game's plate
             DUI.SafeCall(p.RegisterUnitEvent, p, event, unit, "player")
-        else
+        elseif not (what == "predict" and p.barDeaf) then -- as in Plate.ListenBar
             DUI.SafeCall(p.RegisterUnitEvent, p, event, unit)
         end
     end
     Plate.ListenCasts(p)
+end
+
+-- Heals and shields only show on the bar, so a plate that's just a name doesn't
+-- listen for them. Health still comes in there: it tells a corpse, and brings a
+-- name that was missing.
+function Plate.ListenBar(p, nameOnly)
+    if p.barDeaf == nameOnly then return end
+    p.barDeaf = nameOnly
+    for event, what in pairs(Plate.UNIT_EVENTS) do
+        if what == "predict" then
+            if nameOnly then
+                DUI.SafeCall(p.UnregisterEvent, p, event)
+            else
+                DUI.SafeCall(p.RegisterUnitEvent, p, event, p.unit)
+            end
+        end
+    end
+    -- What it missed meanwhile, before the next frame is drawn.
+    if not nameOnly then queueContent(p) end
 end
 
 -- Casts: always on an enemy plate, on a friendly one only with Friendly cast bar

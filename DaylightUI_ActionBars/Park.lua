@@ -148,22 +148,43 @@ Park.LEAVE_KEY = "actionbars.leave"
 
 local function ratio(f) return f:GetEffectiveScale() / UIParent:GetEffectiveScale() end
 
+-- The client can hand an offset back slightly rounded.
+local function near(a, b) return type(a) == "number" and math.abs(a - b) < 0.01 end
+
+-- Moved with the plain widget calls (Totems.Plain): the button is an Edit Mode
+-- system too, and the game's own versions would leave the addon's taint in its records.
+local function put(b, ...)
+    ns.Totems.Plain(b, "ClearAllPoints")(b)
+    ns.Totems.Plain(b, "SetPoint")(b, ...)
+end
+
 function Park.PlaceLeave()
     local b, holder = Park.leave, Park.leaveHolder
     if not (b and holder) then return end
     local saved = DUI.DB.Positions()[Park.LEAVE_KEY]
-    local _, rel, _, x, y = b:GetPoint(1)
+    local point, rel, _, x, y = b:GetPoint(1)
     if saved then
         local r = ratio(b)
         local sx, sy = saved[1] / r, saved[2] / r
-        if b:GetNumPoints() == 1 and rel == UIParent and x == sx and y == sy then return end
-        b:ClearAllPoints()
-        b:SetPoint("CENTER", UIParent, "CENTER", sx, sy)
+        if b:GetNumPoints() == 1 and point == "CENTER" and rel == UIParent and near(x, sx) and near(y, sy) then return end
+        put(b, "CENTER", UIParent, "CENTER", sx, sy)
         return
     end
     if b:GetNumPoints() == 1 and rel == holder then return end
-    b:ClearAllPoints()
-    b:SetPoint("BOTTOMRIGHT", holder, "BOTTOMLEFT", -Park.LEAVE_GAP, 0)
+    put(b, "BOTTOMRIGHT", holder, "BOTTOMLEFT", -Park.LEAVE_GAP, 0)
+end
+
+-- With an Edit Mode layout that still has the button at the game's default spot (one
+-- of the player's own, say), the game stacks it with its bottom bars again whenever
+-- one of them shows, hides or is laid out. The experience bar does that a moment
+-- after a loading screen, once its fade ends, and no event says so. So the spot is
+-- checked while the button is on screen, before the frame is drawn. In Edit Mode
+-- it's the player's to drag.
+function Park.WatchLeave()
+    if InCombatLockdown() then return end
+    local em = _G.EditModeManagerFrame
+    if type(em) == "table" and em:IsShown() then return end
+    Park.PlaceLeave()
 end
 
 -- Its default spot beside Daylight UI's bar 1, as a CENTER offset from UIParent's CENTER in
@@ -197,6 +218,9 @@ function Park.LeaveButton(holder)
     -- The game shows it on its own events (a vehicle, a flight), and its OnShow puts
     -- it at its Edit Mode spot, so move it back right after.
     b:HookScript("OnShow", now)
+    -- Inside the button, so it runs only while the button is on screen.
+    Park.leaveWatch = CreateFrame("Frame", nil, b)
+    Park.leaveWatch:SetScript("OnUpdate", function() Park.WatchLeave() end)
     -- Leaving Edit Mode puts it back at its Edit Mode spot.
     local em = _G.EditModeManagerFrame
     if type(em) == "table" and em.HookScript then em:HookScript("OnHide", soon) end

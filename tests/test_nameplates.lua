@@ -3047,3 +3047,90 @@ T.test("options: nameplates are split into tabs and every setting has one home",
     end
     T.truthy(seen.targetOutline and seen["friendly.myBuffs"] and seen.kickStyle, "nothing dropped")
 end)
+
+T.test("nameplates: a plate that's just a name fills no hidden bar, and has today's numbers when its bar shows", function()
+    local NP = login()
+    local set = function(k, v) DaylightUI:Set("Nameplates", k, v); stub.RunTimers() end
+    local friend = stub.units.nameplate2
+    local p = added("nameplate2")
+    T.falsy(p.hp:IsShown(), "just the name")
+    local writes, undo = 0, {}
+    for _, bar in ipairs({ p.health, p.heals, p.absorbs }) do
+        for _, k in ipairs({ "SetValue", "SetMinMaxValues" }) do
+            local real = bar[k]
+            bar[k] = function(...) writes = writes + 1; return real(...) end
+            undo[#undo + 1] = function() bar[k] = real end
+        end
+    end
+    local BAR = { "UNIT_HEAL_PREDICTION", "UNIT_ABSORB_AMOUNT_CHANGED" }
+    local function hits()
+        writes = 0
+        for _, e in ipairs({ "UNIT_HEALTH", "UNIT_MAXHEALTH", BAR[1], BAR[2] }) do stub.FireEvent(e, "nameplate2") end
+        stub.RunTimers()
+        return writes
+    end
+    friend.health, friend.maxHealth = 30, 200
+    T.eq(hits(), 0, "nothing to draw it on")
+    for _, e in ipairs(BAR) do T.falsy(p:IsEventRegistered(e), e) end
+
+    set("friendly.enabled", true)
+    T.eq(stub.Plain(p.health:GetValue()), 30, "the bar comes with today's health")
+    T.eq(stub.Plain((select(2, p.health:GetMinMaxValues()))), 200, "and its most")
+    for _, e in ipairs(BAR) do T.truthy(p:IsEventRegistered(e), e) end
+    T.truthy(hits() > 0, "and follows")
+
+    set("friendly.barWhen", "combat")
+    T.eq(hits(), 0, "waiting for a fight: the name alone")
+    friend.health = 55
+    stub.FireEvent("PLAYER_REGEN_DISABLED")
+    T.truthy(p.hp:IsShown() and p:IsEventRegistered(BAR[1]) and p:IsEventRegistered(BAR[2]), "a fight: the bar")
+    T.eq(stub.Plain(p.health:GetValue()), 55)
+    T.truthy(hits() > 0)
+    stub.FireEvent("PLAYER_REGEN_ENABLED")
+    stub.RunTimers()
+    T.eq(hits(), 0, "and the name again after it")
+
+    set("friendly.barWhen", "hurt")
+    T.truthy(hits() > 0, "shown when hurt: the bar is there, so it follows")
+
+    -- A duel: the same plate turns into an enemy's, and back.
+    set("friendly.enabled", false)
+    T.eq(hits(), 0)
+    friend.hostile, friend.health = true, 70
+    stub.FireEvent("UNIT_FACTION", "nameplate2")
+    stub.RunTimers()
+    T.truthy(p.hp:IsShown() and p:IsEventRegistered(BAR[1]), "an enemy has a bar")
+    T.eq(stub.Plain(p.health:GetValue()), 70)
+    T.truthy(hits() > 0)
+    friend.hostile = nil
+    stub.FireEvent("UNIT_FACTION", "nameplate2")
+    stub.RunTimers()
+    T.eq(hits(), 0, "a friend's name again")
+    for _, f in ipairs(undo) do f() end
+
+    -- The plate's frame goes on to a mob.
+    stub.FireEvent("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+    local mob = added("nameplate1")
+    for _, e in ipairs(BAR) do T.truthy(mob:IsEventRegistered(e), e) end
+    T.eq(NP.Manager.byUnit.nameplate1, mob)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("nameplates: a plate that's just a name still sees its unit die, and still gets a late name", function()
+    login()
+    stub.units.nameplate3 = { name = "", reaction = 5, health = 100, maxHealth = 100 }
+    stub.FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate3")
+    local p = stub.nameplates.Manager.byUnit.nameplate3
+    T.falsy(p.hp:IsShown(), "just the name")
+    stub.RunTimers()
+    T.eq(p.name.__text, "", "none yet")
+    stub.units.nameplate3.name = "Stormwind Guard"
+    stub.FireEvent("UNIT_HEALTH", "nameplate3")
+    stub.RunTimers()
+    T.eq(p.name.__text, "Stormwind Guard", "read again on its first health")
+    T.falsy(p.corpse)
+    stub.units.nameplate3.dead = true
+    stub.FireEvent("UNIT_HEALTH", "nameplate3")
+    T.truthy(p.corpse, "its health tells it died")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)

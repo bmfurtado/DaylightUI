@@ -494,7 +494,8 @@ end
 -- Aura lists (AuraLists.lua): spells shared by every frame's aura rows. Each
 -- row hides the Hidden list's spells and shows everything else until it picks
 -- a show-only list. Debuff rows can also show only boss debuffs or leave out
--- the ones lasting longer than maxTime seconds (0 = any).
+-- the ones lasting longer than maxTime seconds (0 = any). timed: only auras
+-- with a timer.
 -- Hidden starts with Boosted Rest, the hour before a Camp Tent gives rested
 -- experience again: a timer on a bonus, never something a frame needs.
 ns.DEFAULTS.auraLists = { hidden = { name = "Hidden", mode = "hide", spells = "1229451" },
@@ -503,10 +504,11 @@ for _, t in ipairs({ ns.DEFAULTS.targetAuras, ns.DEFAULTS.focusAuras, ns.DEFAULT
                      ns.DEFAULTS.personal.auras }) do
     t.debuffHide, t.buffHide, t.debuffOnly, t.buffOnly = "hidden", "hidden", "none", "none"
     t.debuffBoss, t.debuffMaxTime = false, 0
+    t.debuffTimed, t.buffTimed = false, false
 end
 for _, frame in ipairs({ "party", "raid" }) do
     for _, g in pairs(ns.DEFAULTS[frame].auras) do
-        g.hide, g.only, g.boss, g.maxTime = "hidden", "none", false, 0
+        g.hide, g.only, g.boss, g.maxTime, g.timed = "hidden", "none", false, 0, false
     end
 end
 

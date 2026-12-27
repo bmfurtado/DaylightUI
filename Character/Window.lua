@@ -194,16 +194,28 @@ end
 -- The window holds the game's slot buttons, so its size only changes out of combat.
 Window.NAME_ROOM = 170
 Window.extra = 0
+-- A tab that measures differently each time would lay the window out forever: the
+-- game froze and the window never opened.
+Window.FIT_PASSES = 3
+local fitting = false
 function Window.FitHeader(used)
     local f = ns.window
     local need = Window.EDGE + Window.NAME_ROOM + used + 40 + (f.headerRoom or 0)
     local base = ns.Setting("names") == false and Window.W_ICONS or Window.W
     Window.wantExtra = math.max(0, math.ceil(need - base))
     if Window.wantExtra == Window.extra then return end
+    -- Laying out again measures the tabs again, and this is already doing that.
+    if fitting then return end
     DUI.AfterCombat(function()
-        if Window.wantExtra == Window.extra then return end
-        Window.extra = Window.wantExtra
-        Window.Apply()
+        fitting = true
+        DUI.SafeCall(function()
+            for _ = 1, Window.FIT_PASSES do
+                if Window.wantExtra == Window.extra then return end
+                Window.extra = Window.wantExtra
+                Window.Apply()
+            end
+        end)
+        fitting = false
     end, "characterWidth")
 end
 

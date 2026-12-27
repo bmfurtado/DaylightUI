@@ -5,6 +5,7 @@ local _, ns = ...
 ns.DEFAULTS = {
     windows = {}, -- [switch key] = true (filled from ns.SWITCHES below); false leaves that window as the game draws it
     frameStyle = DaylightUI.Style.LookDefaults(), -- borders, shadows and background, or General's (Style.LookOf)
+    talkingHeadSize = "normal", -- normal | small: retail's talking head (Packs/TalkingHead.lua)
     ccAlert = true, -- the crowd control alert in Daylight UI style; off = the game's own (Packs/LossOfControl.lua)
     breathSlant = true, -- angled right end on the breath bar; off = straight (Packs/Breath.lua)
     -- Its left end angled too, and either end flipped (bottom corner out), each on its own.

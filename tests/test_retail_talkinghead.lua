@@ -69,12 +69,14 @@ end)
 local function stacked(Head, g, when)
     local Style, f, main = DaylightUI.Style, Head.frame, g.MainFrame
     local order = { { "the panel's background", Style.GetShell(f.panel) }, { "the panel", f.panel }, { "the head", main.Model },
-                    { "the shade", f.shade }, { "the voice line", f.bar }, { "the words", f.words }, { "the X", main.CloseButton } }
+                    { "the shade", f.shade }, { "the voice line", f.bar }, { "the words", f.words } }
     for i = 2, #order do
         local under, over = order[i - 1], order[i]
-        T.truthy(over[2]:GetFrameLevel() > under[2]:GetFrameLevel(), when .. ": " .. over[1] .. " over " .. under[1])
+        T.truthy(stub.DrawnLevel(over[2]) > stub.DrawnLevel(under[2]), when .. ": " .. over[1] .. " over " .. under[1])
         T.eq(over[2]:GetFrameStrata(), g:GetFrameStrata(), when .. ": " .. over[1] .. " in the frame's strata")
     end
+    T.truthy(stub.DrawnLevel(main.CloseButton) > stub.DrawnLevel(f.panel), when .. ": the X over the panel")
+    T.truthy(main.CloseButton:GetFrameLevel() > f.words:GetFrameLevel(), when .. ": the X takes the click")
     T.truthy(f.tab:GetFrameLevel() > Style.GetShell(f.tab):GetFrameLevel(), when .. ": the name over its tab")
 end
 
@@ -305,6 +307,151 @@ end)
 T.test("talking head: unlock mode has a handle for it", function()
     login({ before = function() Enum.EditModeSystem = Enum.EditModeSystem or {}; Enum.EditModeSystem.TalkingHeadFrame = 7 end })
     T.truthy(DaylightUI.Movers.Get("game.TalkingHeadFrame"))
+end)
+
+-- The small version
+
+local LONG = THRALL .. " Go to the Earthen Ring at once, and tell them what you have seen here. Do not come back without an answer."
+
+-- Words as tall as the real font would make them in the small version's width.
+local function measured(fs)
+    function fs:GetStringHeight()
+        local _, size = self:GetFont()
+        local chars = math.floor(self:GetWidth() / (size * 0.45))
+        return math.ceil(#(self:GetText() or "") / chars) * (size + 3)
+    end
+end
+
+local function small(on) DaylightUI:Set("Skins", "talkingHeadSize", on and "small" or "normal"); stub.RunTimers() end
+
+T.test("talking head: small has the picked mock-up's numbers, and the game's box shrinks with it", function()
+    local Head, g = login()
+    small(true)
+    measured(Head.frame.text)
+    say({ new = true, text = "Meet me at its edge." })
+    settle()
+    local f = Head.frame
+    T.near(f.panel:GetWidth(), 340, 1); T.near(f.panel:GetHeight(), 58, 1)
+    T.near(g.MainFrame.Model:GetWidth(), 88, 1)
+    T.near(f.tab:GetHeight(), 22, 1); T.near(f.bar:GetHeight(), 4, 1)
+    T.truthy(g:GetWidth() <= 370 and g:GetHeight() <= 125, "no clicks taken around it")
+    T.eq(select(2, f.text:GetFont()), 12)
+    small(false)
+    T.near(f.panel:GetWidth(), 516, 1); T.near(f.panel:GetHeight(), 96, 1)
+    T.eq(g:GetWidth(), 570); T.eq(g:GetHeight(), 155)
+    T.near(g.MainFrame.Model:GetWidth(), 142, 1)
+    T.eq(select(2, f.text:GetFont()), 15)
+    clean()
+end)
+
+T.test("talking head: small grows for a long line, goes back for a short one, and never leaves the game's box", function()
+    local Head, g = login()
+    small(true)
+    local f = Head.frame
+    measured(f.text)
+    say({ new = true, text = "Go." })
+    settle()
+    T.near(f.panel:GetHeight(), 58, 1)
+    say({ line = 1, text = LONG })
+    settle()
+    local tall = f.panel:GetHeight()
+    T.truthy(tall > 80, "taller: " .. tall)
+    T.truthy(f.text:GetStringHeight() <= f.room, "every word fits")
+    T.truthy(4 + tall + 17 <= g:GetHeight(), "the tab stays inside the game's box")
+    say({ line = 1, text = LONG .. " " .. LONG })
+    settle()
+    T.truthy(4 + f.panel:GetHeight() + 17 <= g:GetHeight(), "the longest too")
+    T.eq(select(2, f.text:GetFont()), 10)
+    say({ line = 1, text = "Go." })
+    settle()
+    T.near(f.panel:GetHeight(), 58, 1)
+    clean()
+end)
+
+T.test("talking head: small and normal swapped in the middle of a talk keep the words, the name and the layers", function()
+    local Head, g = login()
+    say({ new = true })
+    settle()
+    small(true)
+    T.eq(Head.frame.text:GetText(), THRALL)
+    T.near(Head.frame.panel:GetWidth(), 340, 1)
+    stacked(Head, g, "small")
+    small(false)
+    T.near(Head.frame.panel:GetWidth(), 516, 1)
+    stacked(Head, g, "normal")
+    clean()
+end)
+
+T.test("talking head: small closed by its X leaves a small copy, and secret words don't error", function()
+    local Head, g = login()
+    small(true)
+    say({ new = true })
+    settle()
+    g.MainFrame.CloseButton:GetScript("OnClick")(g.MainFrame.CloseButton)
+    T.near(Head.ghost.panel:GetWidth(), 340, 1)
+    say({ new = true })
+    HW.line = { display = 1, duration = stub.Secret(4), line = stub.Secret(1), lines = stub.Secret(2),
+                name = stub.Secret("Thrall"), text = stub.Secret(LONG), new = true }
+    Head.Line()
+    settle()
+    T.truthy(4 + Head.frame.panel:GetHeight() + 17 <= g:GetHeight())
+    clean()
+end)
+
+T.test("talking head: the test mode sample follows the size", function()
+    local Head = login()
+    DaylightUI.SetTestMode(true)
+    T.near(Head.sample.panel:GetWidth(), 516, 1)
+    small(true)
+    T.near(Head.sample.panel:GetWidth(), 340, 1)
+    T.near(Head.sample.model:GetWidth(), 88, 1)
+    T.truthy(Head.sample.holder:GetWidth() <= 370)
+    DaylightUI.SetTestMode(false)
+    clean()
+end)
+
+T.test("talking head: the unlock handle shows, is as big as the version in use, and the wheel sizes it", function()
+    local _, g = login({ before = function() Enum.EditModeSystem = Enum.EditModeSystem or {}; Enum.EditModeSystem.TalkingHeadFrame = 7 end })
+    local Movers = DaylightUI.Movers
+    Movers.Unlock()
+    local h = Movers.Handle("game.TalkingHeadFrame")
+    T.truthy(h and h:IsShown())
+    T.near(h:GetWidth(), 570, 1)
+    small(true)
+    T.near(h:GetWidth(), g:GetWidth(), 1); T.near(h:GetHeight(), g:GetHeight(), 1)
+    h:GetScript("OnMouseWheel")(h, -1)
+    T.truthy(g:GetScale() < 1, "smaller")
+    Movers.Lock()
+    clean()
+end)
+
+T.test("talking head: normal until a player picks small", function()
+    local Head = login()
+    T.eq(DaylightUI:Get("Skins", "talkingHeadSize"), "normal")
+    T.eq(Head.game:GetWidth(), 570)
+    T.eq(stub.skins.DEFAULTS.talkingHeadSize, "normal")
+end)
+
+T.test("talking head: the size row sits by the talking head switches, and only does something with a head to size", function()
+    for _, game in ipairs({ "retail", "forever" }) do
+        stub.Load({ game = game, skins = true, qol = true, before = function() if game == "retail" then HW.Install() end end })
+        local O = DaylightUI.Options
+        local page, row = O.GetPage("QoL.qol")
+        for _, g in ipairs(page.groups) do
+            for _, item in ipairs(g.items) do if item.key == "talkingHeadSize" then row = item end end
+        end
+        T.eq(O.IsHidden(page, row), game == "forever", game)
+        if game == "retail" then
+            T.falsy(O.IsDisabled(page, row))
+            O.Set(page, row, "small")
+            T.eq(DaylightUI:Get("Skins", "talkingHeadSize"), "small")
+            stub.RunTimers()
+            T.near(stub.skins.TalkingHead.frame.panel:GetWidth(), 340, 1)
+            DaylightUI:Set("QoL", "hideTalkingHead", true)
+            T.truthy(O.IsDisabled(page, row), "no talking heads, nothing to size")
+        end
+        clean()
+    end
 end)
 
 T.test("forever has no talking head: no frame, no switch, no test part", function()

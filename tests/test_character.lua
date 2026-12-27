@@ -488,6 +488,32 @@ T.test("character window: a crowded header (big text, one more tab) widens the w
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
+T.test("character window: a tab that never measures the same twice can't lay the window out forever", function()
+    local W, ns = win()
+    local f = ns.window
+    local tab, wide = f.tabs[#f.tabs], 900
+    tab.FitWidth = function()
+        wide = wide + 1
+        tab:SetWidth(wide)
+    end
+    local apply, passes = W.Apply, 0
+    W.Apply = function(...)
+        passes = passes + 1
+        if passes > 50 then error("laid out over and over") end
+        return apply(...)
+    end
+    f:Hide()
+    W.LayoutTabs()
+    f:Show()
+    T.truthy(passes >= 1 and passes <= 3, "a few passes at most: " .. passes)
+    T.truthy(f:IsShown(), "the window opens")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    -- The next change still fits it.
+    tab.FitWidth = function() tab:SetWidth(950) end
+    W.LayoutTabs()
+    T.eq(W.extra, W.wantExtra, "a steady tab is fitted again")
+end)
+
 T.test("character window: the header says who you are", function()
     local W, ns = win()
     W.PaintHeader()

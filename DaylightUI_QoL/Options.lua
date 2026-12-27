@@ -198,6 +198,18 @@ ns.OPTIONS = { pages = {
             { type = "toggle", key = "muteTalkingHead", hidden = onForever, invert = true, since = "3.2", label = "Talking head voices",
               search = "talking head mute sound audio npc",
               desc = "NPCs in talking heads speak out loud. When off, those lines are silent." },
+            -- Lives in the Skins module, which draws the talking head.
+            { type = "dropdown", key = "talkingHeadSize", scope = "Skins", since = "3.3", label = "Talking head size",
+              search = "talking head small compact mini npc dialog popup",
+              values = { normal = "Normal", small = "Small" }, order = { "normal", "small" },
+              desc = "Small takes less than half the room, and its bar grows when an NPC has a lot to say. To move the talking head or scale it, type /dui unlock.",
+              hidden = function() return onForever() or not DaylightUI:GetModule("Skins") end,
+              disabled = function(get)
+                  return get("hideTalkingHead") == true or DaylightUI:Get("Skins", "windows.talkinghead") == false
+              end,
+              get = function() return DaylightUI:Get("Skins", "talkingHeadSize") end,
+              set = function(v) DaylightUI:Set("Skins", "talkingHeadSize", v) end,
+              default = function() return "normal" end },
         } },
         { label = "Level up, zone and reputation", items = {
             { type = "toggle", key = "levelUp", label = "Level-up animation",

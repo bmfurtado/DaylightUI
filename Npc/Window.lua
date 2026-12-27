@@ -696,7 +696,8 @@ function Npc.Show(mode, data, sample)
     if f.money then
         f.money:SetShown(shop or mode == "trainer")
         f.wallet:SetShown(shop)
-        for _, b in ipairs(f.walletHits or {}) do b:SetShown(shop and b.link ~= nil) end
+        for _, b in ipairs(f.walletHits or {}) do b:SetShown(shop and (b.link or b.rest) ~= nil) end
+        ns.Shop.FitHeader()
     end
     Npc.lastMode = mode
     Win.ShowPage(f, Npc.PAGE[mode] or "talk")
@@ -1378,6 +1379,7 @@ function Npc.Build(mod)
     f.wallet = DUI.Style.Text(f, DUI.Style.SIZE.body, "RIGHT")
     f.wallet:SetPoint("RIGHT", f.money, "LEFT", -12, 0)
     f.wallet:Hide()
+    f.onHeaderRoom = function() ns.Shop.FitHeader() end
     Win.Keys(f, Npc.OnKey)
     local ev = CreateFrame("Frame")
     for _, e in ipairs(Npc.LISTEN) do pcall(ev.RegisterEvent, ev, e) end

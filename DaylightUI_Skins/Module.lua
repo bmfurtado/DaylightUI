@@ -34,6 +34,7 @@ DaylightUI:RegisterModule("Skins", {
         ns.WindowMove.Start(mod.db)
         ns.Engine.Refresh(mod.db)
         ns.RollStack.Refresh()
+        if ns.TalkingHead.Refresh then ns.TalkingHead.Refresh() end
         DaylightUI.Fire("QuestMapsChanged")
     end,
 })

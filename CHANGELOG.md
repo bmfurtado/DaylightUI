@@ -1,3 +1,52 @@
+# DaylightUI 3.3
+
+Retail gets its own group finder: dungeons, raids, Mythic+, PvP and finding a group in one window, plus a smaller talking head and item levels in your bags. Both games can hide buffs that have no timer, do about 40% less work in the background and get a round of fixes.
+
+## Retail only
+
+### New
+- Group finder: Queues, finding or starting a group, PvP, Mythic+, whispers and Who in one window. A button by the X brings back the game's
+- Group finder: See the season's Mythic+ and raid progress of leaders and applicants, if you have the Raider.IO addon
+- Quest tracker: Hand in a campaign quest and the next one in your tracker becomes the one you follow, unless you're following something else
+- Skins: A small talking head that takes less than half the room. Pick it with Talking head size under Quality of Life
+
+### Changed
+- Bags: Weapons and armor show their item level in your bags and bank. Turn it off with Show item level under Bags
+
+### Fixed
+- Action bars: The extra action button and zone abilities match your other buttons and can be moved with /dui unlock. The empty space around the extra button no longer blocks clicks
+- Damage numbers: Damage numbers burst out to the sides again, instead of going straight up
+- Skins: The Transmogrify window, Trading Post, stable and several other windows show what you picked again. The button for a delve's rewards is back
+- Skins: Talking heads no longer sit behind their own panel, and you can see the X
+- Character: Older gear shows the same item level as its tooltip, on your character and when you inspect someone
+- Unit frames: Class resources with their own fade stay faded out of combat
+
+## Forever only
+
+### Fixed
+- Action bars: The totem bar's background fits the totems you know right after you log in
+- Tooltips: A guild named after a class, like Warrior, keeps its name on tooltips that show talent specs
+
+## Both games
+
+### New
+- Unit frames: Hide buffs or debuffs that have no timer, like paladin auras. Turn it on for each frame on its own page
+
+### Changed
+- Tooltips: A player's class and spec are in their class color on Simple and Very simple tooltips too
+
+### Fixed
+- Character: Fixed a rare freeze of several seconds when opening the character window, which then never showed
+- Performance: Daylight UI does about 40% less work in the background, in and out of fights
+- Unit frames: Friendly players' and NPCs' levels are white. Only enemies' levels are colored by how hard they are
+- Unit frames: An incoming heal at full health follows the slanted end of the health bar, with no gap
+- Action bars: The Request Stop and leave vehicle button stays where you put it after a loading screen or a reload
+- Cooldown Manager: In a fight, a spell with no charges left no longer glows as if you could use it
+- NPC window: A vendor's currencies no longer run over its name. Only the ones you have show, and hovering the +3 lists the rest
+- Bags: The game's "Open your bag" box about a reagent bag no longer stays on screen for good
+- Quests: Hiding the UI with Alt+Z or watching a movie no longer brings up a message blaming another addon
+- Little touches: The world map's help button no longer covers the zone buttons, and buttons don't stay lit after your mouse leaves
+
 # DaylightUI 3.2
 
 Retail gets an icon for every spec, its own social window, a detailed Mythic+ timer, a battle res tracker and more class reminders. Forever can show everyone's talent spec on portraits and tooltips. Both games get an Undo button in the options, profile backups, interrupt colors and a round of fixes.

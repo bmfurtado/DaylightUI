@@ -2257,7 +2257,12 @@ function UF.Layout(f, cfg, text, keepSize)
         local toward = f.growLeft and "left" or "right"
         local angled = (toward == f.spec.slant) and innerOn or (toward ~= f.spec.slant and outerOn)
         f.healthCut = angled and fullCut * (H - 2 * T - ph) / H or 0
-        if f.backdropOn then f.healthCut = angled and fullCut * f.health:GetHeight() / H or 0 end
+        f.healthTop = T   -- how far down the frame the health starts (UF.EndGap)
+        if f.backdropOn then
+            local h = f.health:GetHeight()
+            f.healthCut = angled and fullCut * h / H or 0
+            f.healthTop = H - T - ph - h
+        end
         -- The stripe owns the angled end, so the bars' fill stays square.
         local fillSide = (angled and cfg.fillVertical ~= true and not (band and band.along)) and toward or nil
         local fillUnder = UF.EdgeUnder(under, fillSide)
@@ -4101,6 +4106,7 @@ end
 local function paintSegment(s, c, a)
     s:SetStatusBarColor(c[1], c[2], c[3], a)
     s.wedge:SetStatusBarColor(c[1], c[2], c[3], a)
+    if s.lip then s.lip:SetStatusBarColor(c[1], c[2], c[3], a) end
 end
 function UF.StylePrediction(f)
     local c = UF.colors or {}
@@ -4176,6 +4182,70 @@ function UF.ClipOverheal(f, tex, growLeft)
     local only = f.overhealOn ~= false and (growLeft and "right" or "left") or nil
     Style.Clip(f, tex, "inner", nil, only)
     Style.LayoutSlant(f)
+end
+
+-- The frame's angled end toward end_ cuts the bars a little before the health
+-- bar's own angled end does: the two lines lean the same but start at different
+-- heights. Returns how far apart they are across, or 0.
+function UF.EndGap(f, end_)
+    local sl = f.spec.slant and Style.GetSlant(f)
+    if not sl or sl.ref or not UF.HasEnd(sl.side, end_) then return 0 end
+    local H, T, cut = f:GetHeight(), Pixel.Px(f, Style.BorderPx(f)), sl.cut
+    if H <= 0 then return 0 end
+    local at = cut * (f.healthTop or T) / H
+    -- A flipped end's cut is measured up from the bottom corner.
+    if UF.EdgeUnder(sl.under, end_) then at = cut - at - (f.healthCut or 0) end
+    return math.max(0, T * (math.sqrt(H * H + cut * cut) / H - 1) + at)
+end
+
+-- The sliver of health the frame's angled end cuts off, filled by a heal that
+-- runs on past it. It wears the health fill's own edge, so with room left in
+-- the bar the fill never reaches the sliver and nothing shows.
+function UF.LayLip(f, s, growLeft, cut)
+    local sl = f.spec.slant and Style.GetSlant(f)
+    local toward = growLeft and "left" or "right"
+    local edge = Style.GetFillMask(f.health)
+    local on = f.overhealOn ~= false and cut > 0 and edge and edge.added
+        and sl and not sl.ref and UF.HasEnd(sl.side, toward)
+    local lip = s.lip
+    if not on then
+        if lip then lip:Hide() end
+        return
+    end
+    if not lip then
+        lip = Style.Bar(s.wedge, "seamless", UF.MediaOf(f.spec).bars.health)
+        Style.BarBack(lip):Hide()
+        -- Both heals start at full health's end, so your own goes on top.
+        lip:SetFrameLevel(s.wedge:GetFrameLevel() + (s == f.heals and 1 or 0))
+        lip:SetMinMaxValues(0, 1)
+        lip:SetValue(s:GetValue())
+        lip:SetStatusBarColor(s:GetStatusBarColor())
+        lip.mask = lip:CreateMaskTexture()
+        lip:GetStatusBarTexture():AddMaskTexture(lip.mask)
+        lip:GetStatusBarTexture():AddMaskTexture(edge)
+        s.lip = lip
+    end
+    local lead, back = growLeft and "LEFT" or "RIGHT", growLeft and "RIGHT" or "LEFT"
+    local dir = growLeft and 1 or -1
+    local one = Pixel.Px(f, 1)
+    lip:ClearAllPoints()
+    -- On the fill, not the bar: the edge's mask is solid again past the fill.
+    local fill = f.health:GetStatusBarTexture()
+    lip:SetPoint("TOP" .. lead, fill, "TOP" .. lead, 0, 0)
+    lip:SetPoint("BOTTOM" .. lead, fill, "BOTTOM" .. lead, 0, 0)
+    lip:SetWidth(cut + UF.EndGap(f, toward) + one)
+    -- The frame's end line, a pixel in: two soft edges on one line would let the
+    -- world show through between them.
+    local H = f:GetHeight()
+    local x = (Pixel.Px(f, Style.BorderPx(f)) + one) * math.sqrt(H * H + sl.cut * sl.cut) / H + sl.cut
+    local m = lip.mask
+    m:SetTexture(Style.SlantImage(true, toward, UF.EdgeUnder(sl.under, toward), sl.cut, f),
+        "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    m:ClearAllPoints()
+    m:SetPoint("TOP" .. back, f, "TOP" .. lead, dir * x, 0)
+    m:SetPoint("BOTTOM" .. back, f, "BOTTOM" .. lead, dir * x, 0)
+    m:SetWidth(4 * sl.cut)
+    lip:Show()
 end
 
 -- A square end has no angled cut, so nothing stopped Glow tip's fade there. The
@@ -4256,10 +4326,15 @@ function UF.LayChain(f, list)
         -- stopped partway, and a square step showed below the end.
         -- A texture takes three masks, so the wedge keeps only the clip of the
         -- end the fill runs toward: it sits at the fill's edge, never near the
-        -- end the fill starts from.
-        if s == f.heals or s == f.healsOther then UF.ClipOverheal(f, s:GetStatusBarTexture(), growLeft) end
+        -- end the fill starts from. An overheal's wedge goes out past that end
+        -- with its heal: cut there, a heal at full health began in an upright
+        -- line, off the health's angled end.
+        local heal = s == f.heals or s == f.healsOther
+        if heal then UF.ClipOverheal(f, s:GetStatusBarTexture(), growLeft) end
         local wtex, em = wedge:GetStatusBarTexture(), Style.GetFillMask(s)
-        if f.spec.slant then
+        if heal and f.overhealOn ~= false then
+            UF.ClipOverheal(f, wtex, growLeft)
+        elseif f.spec.slant then
             Style.Clip(f, wtex, "inner", nil, growLeft and "left" or "right")
             Style.LayoutSlant(f)
         end
@@ -4272,6 +4347,7 @@ function UF.LayChain(f, list)
             wtex:AddMaskTexture(em)
             wedge.edgeMask = em
         end
+        if heal then UF.LayLip(f, s, growLeft, c) end
         -- The next segment starts where this one's fill ends.
         anchor = s:GetStatusBarTexture()
     end
@@ -4403,6 +4479,7 @@ local function setPredictBar(s, max, v)
     s:SetMinMaxValues(0, max)
     s:SetValue(v)
     s.wedge:SetValue(v)
+    if s.lip then s.lip:SetValue(v) end
 end
 
 -- Runs on every health change of every frame and tile, so no tables per call.
@@ -5271,7 +5348,7 @@ function UF.UpdateStatus(f, sample, animate)
             and not plainFlag(UnitIsPVPFreeForAll, u)) or false
         UF.UpdatePvPTimer(f)
     end
-    -- Level: yours in white, anyone else's by how hard they'd be for you.
+    -- Level: enemies by how hard they'd be for you, everyone else in white.
     local level
     -- An empty group slot has no unit yet, so no level.
     if sample then level = sample.level elseif u then level = UnitLevel(u) end
@@ -5297,9 +5374,22 @@ function UF.UpdateStatus(f, sample, animate)
     UF.PaintLevel(f, u, sample, level)
 end
 
+-- How hard a unit you can attack is for you, as r, g, b. Nil for yourself and
+-- friends, where it means nothing. A sample has no unit, just a reaction.
+function UF.LevelDanger(u, level, sample)
+    if sample then
+        if (sample.reaction or 5) > 4 then return nil end
+        u = nil
+    elseif type(u) ~= "string" or not plainFlag(UnitCanAttack, "player", u) then
+        return nil
+    end
+    local c = DUI.LevelColor(u, level)
+    if c then return Style.Lighten(c.r, c.g, c.b, UF.LEVEL_LIFT) end
+end
+
 -- The level number's color. The frame's own pick (white, the class color or
--- one color) wins; otherwise yours is white and anyone else's shows how hard
--- they'd be for you. Painted straight away: the status pass runs for every
+-- one color) wins; otherwise it shows how hard an enemy would be for you, and
+-- you and your friends are white. Painted straight away: the status pass runs for every
 -- frame and tile.
 function UF.PaintLevel(f, u, sample, level)
     local fs, mode = f.status.levelText, f.levelColorMode
@@ -5332,11 +5422,10 @@ function UF.PaintLevel(f, u, sample, level)
             fs:SetTextColor(Style.Lighten(r, g, b, UF.LEVEL_LIFT))
             return
         end
-    elseif mode ~= "white" and u ~= "player" and not isSecret(level) then
-        -- A sample has no unit, just its level.
-        local dc = DUI.LevelColor(not sample and u or nil, level)
-        if dc then
-            fs:SetTextColor(Style.Lighten(dc.r, dc.g, dc.b, UF.LEVEL_LIFT))
+    elseif mode ~= "white" and not isSecret(level) then
+        local r, g, b = UF.LevelDanger(u, level, sample)
+        if r then
+            fs:SetTextColor(r, g, b)
             return
         end
     end

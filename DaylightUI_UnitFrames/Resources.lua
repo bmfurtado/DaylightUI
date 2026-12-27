@@ -487,7 +487,7 @@ function Res.LayoutRow(r, db, stack)
     if kind.shape == "aura" then Res.LayoutAura(r, w, H, T) end
     Res.Paint(r)
     Res.Reshow(r)
-    Res.PlaceFade(r)
+    Res.PlaceFade(r, db)
     Res.Update(r, true)
 end
 
@@ -860,10 +860,29 @@ local function paintFade(r)
     end
 end
 
+-- The player frame paints all its pieces whenever its own alpha or range is
+-- set, which put a row with its own fade back on screen. So such a row leaves
+-- the pieces, and keeps to the player frame's strata by itself.
+local function setPiece(r, on, db)
+    local pieces, holder = r.player.pieces, r.holder
+    if not on then holder:SetFrameStrata(ns.StrataOf(db.player)) end
+    if not pieces then return end
+    local at
+    for i, p in ipairs(pieces) do if p == holder then at = i end end
+    if on and not at then
+        pieces[#pieces + 1] = holder
+    elseif at and not on then
+        table.remove(pieces, at)
+        -- The player frame may have left a limit from its full health wait.
+        Style.AlphaCap(holder, nil)
+    end
+end
+
 -- A row moved between the player frame's fade and its own: its own area is
 -- made the first time it is wanted, and both paint at once.
-function Res.PlaceFade(r)
+function Res.PlaceFade(r, db)
     local alone = Res.FadesAlone(r)
+    setPiece(r, not alone, db)
     if alone and not r.fadeArea then
         local mine = {}
         r.fadeArea = { key = Res.FadeKey(r.id), scope = "UnitFrames", path = Res.Path(r.id) .. ".fade" }
