@@ -42,7 +42,7 @@ ns.CdmEffects = Fx
 -- silent. Played when the spell comes ready, turns usable, or its buff lands or
 -- ends (see Sounds).
 Fx.DEFAULTS = { readySound = "none", usableSound = "none", buffSound = "none", buffEndSound = "none",
-    glow = true, size = 0, noSwipe = false, noGcd = false, reverse = false, desat = "game",
+    useIcon = false, glow = true, size = 0, noSwipe = false, noGcd = false, reverse = false, desat = "game",
     onCd = "show", onReady = "show", onUnusable = "show", onShort = "show", cdAlpha = 0.4, readyGlow = false, usableGlow = false, activeGlow = true, noDurationSwipe = false,
     barMode = "block", backMode = "block", showName = true, nameAlign = "left", fillBy = "shield",
     shieldAmount = true, glowStyle = "ring", inactiveFlash = false, missing = false, missingGlow = false, upGlow = false, clipGlow = false, hideActive = false, hideMissing = false, chargeLines = true,
@@ -190,7 +190,8 @@ end
 -- game's own proc glow (the looping spell alert every player knows), recolored to
 -- the option's color or the accent. The shapes (W.SIGNALS) and the lights are
 -- picks on top of it, drawn by the shared glow pieces (DUI.Widgets.GlowAround).
--- The game's alert manager is never touched. A glow fades in fast (fight info
+-- The game's alert manager is never touched, only its ring kept out of sight
+-- (showGameRing). A glow fades in fast (fight info
 -- never waits) and out gently. With motion off the fades snap and the shapes
 -- stand still, but the ring keeps turning: a stopped flipbook shows its whole sheet.
 
@@ -1134,13 +1135,40 @@ function Fx.OnCooldown(item, ending)
     return d > 0
 end
 
+-- Shown just while the game lights its spell up (What it shows: Proc only).
+function Fx.ProcOnly(b) return type(b) == "table" and b.track == "proc" and b.hideMissing ~= true end
+
 -- When the game won't say (secret in combat), fade and gray keep the last state,
 -- and the ready glow turns off rather than stay on a spell that's on cooldown.
+
+-- showGameRing: the game puts its own gold ring on an icon that procs, right over
+-- Daylight UI's glow. It makes the ring at the first proc and reuses it, and its
+-- animation only fades the textures inside, so the frame's own alpha stays as set.
+local function showGameRing(item, on)
+    local ring = item.SpellActivationAlert
+    if type(ring) ~= "table" then return end
+    local a = on and 1 or 0
+    if ring:GetAlpha() ~= a then ring:SetAlpha(a) end
+end
+
 -- readAlert: the game's spell alert (its proc) on this item, asked of its alert
 -- manager. Never hooked: the game calls HideAlert from its action buttons'
 -- protected code, and with a hook on it every call failed ("attempt to call a nil
 -- value").
+-- The manager only knows the game's own icons, so for an icon or bar Daylight UI
+-- draws, the game is asked about the spell.
 local function readAlert(item)
+    if own[item] then
+        local sid, S = Fx.SpellOf(item), C_SpellActivationOverlay
+        if not sid or type(S) ~= "table" or type(S.IsSpellOverlayed) ~= "function" then return end
+        local up = S.IsSpellOverlayed(sid)
+        if secret(up) then return end
+        local was = alerts[item] == true
+        alerts[item] = up == true or nil
+        if was ~= (up == true) then tell("CooldownProc", item, nil, not was) end
+        return
+    end
+    showGameRing(item, false)
     local m = _G.ActionButtonSpellAlertManager
     if type(m) ~= "table" or type(m.HasAlert) ~= "function" then return end
     local ok, up = pcall(m.HasAlert, m, item)
@@ -1342,15 +1370,20 @@ local function applyAlpha(item)
     local b, state = opts[item], cdState[item]
     local mode = state == true and Fx.Get(b, "onCd") or state == false and Fx.Get(b, "onReady") or "show"
     local outOfForm = offForm(b)
+    -- Proc only: the proc alone brings it up, whatever its cooldown or buff does.
+    -- Not usable and Short of power below still count while it's up.
+    local proc = Fx.ProcOnly(b) and not buffOnly[item] and not item.totem
+    if proc then mode = "show" end
     -- While its buff is up, Buff up decides (Show, or Hide below): a buff that
     -- starts the cooldown would otherwise sit faded the whole time it's up.
-    if down[item] == false then
+    if down[item] == false and not proc then
         mode = "show"
     elseif state == false and castable[item] == false and Fx.Get(b, "onUnusable") ~= "show" then
         mode = Fx.Get(b, "onUnusable")
     elseif state == false and short[item] and Fx.Get(b, "onShort") ~= "show" then
         mode = Fx.Get(b, "onShort")
     end
+    if proc and alerts[item] ~= true and not DUI.testMode then mode = "hide" end
     -- An element piece with nothing in its slot and no cooldown running hides like
     -- When ready Hide, except in test mode.
     if state == false and item.totem and not DUI.testMode and ns.CdmCustom
@@ -1585,6 +1618,7 @@ end
 
 -- The item is released: undo everything changed on it.
 function Fx.Clear(item)
+    if opts[item] then showGameRing(item, true) end
     if noSwipe[item] then
         noSwipe[item] = nil
         if type(item.Cooldown) == "table" then setSwipe(item.Cooldown, true) end

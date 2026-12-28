@@ -101,6 +101,7 @@ function Test.Start()
     if casts and cfg and cfg.playerCastbar.enabled and not inside then CB.ShowSample(ns.playerCastbar, Test.CASTS.player) end
     if swings then ns.Swing.ShowSample(ns.swing) end
     if DUI.TestPartShown("personal") then ns.Personal.ShowSample() end
+    if DUI.TestPartShown("healermana") then ns.HealerMana.ShowSample() end
     for _, S in ipairs(ns.Stacks.list) do S:ShowSamples() end
     if casts and cfg and cfg.targetCastbar.enabled and ns.frames.target.test then
         CB.ShowSample(CB.At("target", cfg.targetCastbar) ~= "power" and ns.targetCastbarFree or ns.targetCastbar, Test.CASTS.target)
@@ -158,6 +159,7 @@ function Test.Stop()
     CB.HideSample(ns.playerCastbar)
     ns.Swing.HideSample(ns.swing)
     ns.Personal.HideSample()
+    ns.HealerMana.HideSample()
     CB.HideSample(ns.targetCastbar)
     CB.HideSample(ns.targetCastbarFree)
     CB.HideSample(ns.focusCastbar)
@@ -219,7 +221,7 @@ DUI.RegisterTestPart("auras", "Auras", 75)
 
 -- A box was ticked or unticked, so redo the samples.
 local PARTS = { target = true, focus = true, pet = true, targettarget = true, focustarget = true, pettarget = true, castbars = true, personal = true, arena = true, boss = true,
-                auras = true }
+                auras = true, healermana = true }
 DUI.On("TestPartChanged", function(key)
     if not (PARTS[key] and Test.active) or InCombatLockdown() then return end
     Test.Stop()

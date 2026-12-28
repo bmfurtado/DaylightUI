@@ -260,6 +260,18 @@ T.test("retail tracker: recipes, collections, Traveler's Log and endeavors", fun
     clean()
 end)
 
+T.test("retail tracker: a collectable from an achievement opens the achievements window on it", function()
+    local _, ns = load({ appearances = { 60 } })
+    local _, c, cf = at(ns, "collect:0:60")
+    c.ach.target = Enum.ContentTrackingTargetType.Achievement
+    local show, asked = DaylightUI.ShowAchievement, nil
+    DaylightUI.ShowAchievement = function(id) asked = id end
+    cf:GetScript("OnClick")(cf, "LeftButton")
+    DaylightUI.ShowAchievement = show
+    T.eq(asked, 61)
+    clean()
+end)
+
 T.test("retail tracker: a pet battle clears it", function()
     load({ quests = { QW.quest(1, "Stew") } })
     stub.FireEvent("PET_BATTLE_OPENING_START"); for _ = 1, 60 do stub.RunTimers() end
@@ -551,5 +563,20 @@ T.test("next campaign quest: Forever keeps the game's own way", function()
     campaignWorld(nil, "forever")
     handIn(2); settle()
     T.eq(QW.state.focus, 0)
+    clean()
+end)
+
+-- The client can drop the priority as its quest finishes, before the hand-in.
+T.test("finished priority: stays on the quest until it's handed in", function()
+    campaignWorld()
+    stub.FireEvent("SUPER_TRACKING_CHANGED"); settle()
+    for _, q in ipairs(QW.state.quests) do if q.id == 2 then q.complete = true end end
+    stub.FireEvent("QUEST_LOG_UPDATE")
+    QW.state.focus = 0
+    stub.FireEvent("SUPER_TRACKING_CHANGED"); settle()
+    T.eq(QW.state.focus, 2, "back on the finished quest")
+    handIn(2)
+    stub.FireEvent("SUPER_TRACKING_CHANGED"); settle()
+    T.eq(QW.state.focus, 4, "then the next campaign quest")
     clean()
 end)

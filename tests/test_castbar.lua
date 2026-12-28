@@ -195,7 +195,10 @@ T.test("a secret interruptible flag lays the locked color over the fill, the cli
     local o = h.lockTex
     T.truthy(o and o:IsShown(), "the overlay shows")
     T.eq(o.__vertex[1], lc[1]); T.eq(o.__vertex[2], lc[2]); T.eq(o.__vertex[3], lc[3])
-    T.truthy(o.__alphaFromBoolean, "its alpha from the secret flag")
+    T.truthy(stub.Drawn(o, h.bar) > 0.99, "shown for a cast nobody can stop")
+    stub.units.player = { cast = { name = "X", notInterruptible = stub.Secret(false), duration = stub.Duration(1) } }
+    stub.FireEvent("UNIT_SPELLCAST_START", "player")
+    T.eq(stub.Drawn(o, h.bar), 0, "hidden for one you can")
     stub.units.player = { cast = { name = "X", notInterruptible = false, duration = stub.Duration(1) } }
     stub.FireEvent("UNIT_SPELLCAST_START", "player")
     T.falsy(o:IsShown(), "a plain flag needs no overlay")
@@ -1374,6 +1377,10 @@ T.test("a cast you can't interrupt runs its own gradient", function()
     local o = h.lockTex
     T.truthy(o.__gradient, "the overlay is a gradient")
     T.near(o.__gradient[2].r, lo.r, 1e-6)
+    T.truthy(stub.Drawn(o, h.bar) > 0.99, "and shows")
+    stub.units.player = { cast = { name = "X", notInterruptible = stub.Secret(false), duration = stub.Duration(1) } }
+    stub.FireEvent("UNIT_SPELLCAST_START", "player")
+    T.eq(stub.Drawn(o, h.bar), 0, "a cast you can stop isn't gray")
 end)
 
 T.test("a secret can't-interrupt cast doesn't keep the Daylight gradient's colors", function()
@@ -2752,7 +2759,14 @@ local function lookWorld(cd, game)
         local out = stub.Plain(v) and t or f
         return issecretvalue(v) and stub.Secret(out) or out
     end
-    local function showing(tex) return tex ~= nil and tex:IsShown() == true and (stub.Plain(tex:GetAlpha()) or 0) > 0.99 end
+    local function showing(tex)
+        if tex == nil then return false end
+        -- What fades it on its own bar, not the frame's own fade around both.
+        local parent = tex:GetParent()
+        local onBar = parent:GetParent()
+        local gated = onBar == ns.targetCastbar.bar or onBar == ns.focusCastbar.bar
+        return stub.Drawn(tex, gated and onBar or parent) > 0.99
+    end
     local function cast(u, ni, reaction)
         local unit = { name = "Mob", reaction = reaction or 2,
             cast = { name = "Fireball", texture = 1, notInterruptible = ni, duration = stub.Duration(2) } }
@@ -2794,10 +2808,8 @@ for _, game in ipairs({ "forever", "retail" }) do
         -- One that can't be interrupted keeps its own gray.
         cast("target", true)
         T.falsy(showing(h.look.wait), "plain: gray, not blue")
-        T.eq(showing(h.look.icon), game == "retail", "the lock on retail only")
         cast("target", false)
         T.truthy(showing(h.look.wait))
-        T.falsy(showing(h.look.icon))
         stub.FireEvent("UNIT_SPELLCAST_INTERRUPTED", "target", 1, 1, "Player-1")
         T.falsy(showing(h.look.wait), "interrupted: plain red")
         DUI:Set("UnitFrames", "casts.kickColor", nil)
@@ -2814,15 +2826,15 @@ T.test("cast bars, retail: interrupt colors in a boss fight, everything secret",
     stub.EnterCombat()
     stub.SetRestriction("Encounter", true)
     cast("target", stub.Secret(true))
-    T.truthy(showing(h.look.icon), "the lock")
-    T.eq(stub.Plain(h.look.room:GetValue()), 1, "with room for it")
     T.truthy(showing(h.lockTex), "gray over the blue")
     T.truthy(select(2, h.lockTex:GetDrawLayer()) > select(2, h.look.wait:GetDrawLayer()))
     cast("target", stub.Secret(false))
-    T.falsy(showing(h.look.icon)); T.falsy(showing(h.lockTex)); T.truthy(showing(h.look.wait), "blue")
-    T.eq(stub.Plain(h.look.room:GetValue()), 0)
+    T.falsy(showing(h.lockTex)); T.truthy(showing(h.look.wait), "blue")
     local _, rel = h.text:GetPoint(1)
-    T.eq(rel, h.look.room:GetStatusBarTexture(), "the name hangs off the lock's room")
+    T.eq(rel, h.bar, "the name sits where it does without the colors")
+    for _, r in ipairs({ h.text:GetParent():GetRegions() }) do
+        T.falsy(tostring(r.GetTexture and r:GetTexture()):find("ui%-lock"), "no lock on the bar")
+    end
     used(false)
     T.falsy(showing(h.look.wait))
     stub.SetRestriction("Encounter", false)

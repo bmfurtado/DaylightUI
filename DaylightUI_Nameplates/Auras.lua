@@ -47,23 +47,7 @@ end
 -- secret. No filter string narrows an enemy's buffs to defensives here:
 -- HELPFUL|INCLUDE_NAME_PLATE_ONLY is every buff they have (the game's own plates
 -- narrow that list in Lua by spell), so the slot showed a blessing instead.
-Auras.BIG_DEFENSIVES = {}
-for _, id in ipairs({
-    642, 1020,              -- Divine Shield
-    498, 5573,              -- Divine Protection
-    1022, 5599, 10278,      -- Blessing of Protection
-    19752,                  -- Divine Intervention
-    11958, 45438,           -- Ice Block
-    5277, 26669,            -- Evasion
-    31224,                  -- Cloak of Shadows
-    871,                    -- Shield Wall
-    12975,                  -- Last Stand
-    23920,                  -- Spell Reflection
-    22812,                  -- Barkskin
-    19263,                  -- Deterrence
-    33206,                  -- Pain Suppression
-    3169,                   -- Limited Invulnerability Potion
-}) do Auras.BIG_DEFENSIVES[id] = true end
+Auras.BIG_DEFENSIVES = DUI.Defensives.SPELLS
 
 -- On a hostile NPC the client never tests a buff's spell id (only on someone you
 -- can help), so the named list could match nothing there: a boss's Divine Shield
@@ -197,9 +181,53 @@ local function styleSwipe(cd, on)
     cd:SetReverse(true)
 end
 
--- Whether a button still has to be fitted to its size, border or sweep.
+-- The light on your debuffs once refreshing them loses no time (refreshGlow), as
+-- one string: a button is fitted again when it changes.
+local function refreshOf(what)
+    local c = ns.cfg
+    if what ~= "debuffs" or c.refreshGlow ~= true then return nil end
+    local k = c.refreshColor
+    return string.format("%.3f %.3f %.3f", k[1], k[2], k[3])
+end
+
+-- A glow behind the icon and an edge over the icon's own.
+local function newLight(btn)
+    local glow = btn:CreateTexture(nil, "BACKGROUND", nil, -8)
+    glow:SetTexture(Style.AURA_HALO)
+    glow:SetBlendMode("ADD")
+    local edge = btn:CreateTexture(nil, "BACKGROUND", nil, 2)
+    edge:SetTexture("Interface\\Buttons\\WHITE8x8")
+    edge:SetAllPoints(btn)
+    return { glow = glow, edge = edge }
+end
+
+local function paintLight(l, btn, size)
+    Style.PlaceAuraHalo(l.glow, btn, size)
+    for _, t in pairs(l) do DUI.Palette.Paint(t, "SetVertexColor", ns.cfg.refreshColor, 1) end
+end
+
+-- The client works out the moment from the debuff itself and shows and hides the
+-- light, so nothing here ever reads it.
+local function fitRefresh(btn, b, size)
+    local want = refreshOf(b.what)
+    if want and not b.light and btn.AddPandemicRegion then b.light = newLight(btn) end
+    if b.light then
+        if want and not b.refresh then
+            btn:AddPandemicRegion(b.light.glow)
+            btn:AddPandemicRegion(b.light.edge)
+        elseif b.refresh and not want then btn:ClearPandemicRegions() end
+        if want then
+            paintLight(b.light, btn, size)
+        else
+            for _, t in pairs(b.light) do t:SetVertexColor(0, 0, 0, 0) end
+        end
+    end
+    b.refresh = want
+end
+
+-- Whether a button still has to be fitted to its size, border, sweep or light.
 local function stale(b, size, T)
-    return b.size ~= size or b.T ~= T or (b.cd ~= nil and b.swipe ~= swipeOf(b.what))
+    return b.size ~= size or b.T ~= T or (b.cd ~= nil and b.swipe ~= swipeOf(b.what)) or b.refresh ~= refreshOf(b.what)
 end
 
 local function sizeOf(what)
@@ -226,6 +254,7 @@ local function fitNow(btn, size, p)
     b.icon:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -T, T)
     b.icon:SetTexCoord(iconCoords(size, h))
     Style.PlaceAuraHalo(b.halo, btn, size)
+    if not b.sample then fitRefresh(btn, b, size) end
     b.shade:ClearAllPoints()
     b.shade:SetAllPoints(b.icon)
     if b.cd then
@@ -420,7 +449,7 @@ end
 -- same code as the client's buttons.
 local function newSample(row, what)
     local btn = CreateFrame("Frame", nil, row)
-    local b = {}
+    local b = { sample = true }
     b.edge = btn:CreateTexture(nil, "BACKGROUND", nil, 1)
     b.edge:SetTexture("Interface\\Buttons\\WHITE8x8")
     b.edge:SetAllPoints(btn)
@@ -499,6 +528,13 @@ function Auras.ShowSample(p, what, list)
         if b.halo then
             local m = Auras.DispelColor(aura.dispel or "Magic") or Auras.DispelColor("Magic")
             b.halo:SetVertexColor(Style.Soften(m[1], m[2], m[3]))
+        end
+        -- The one about to run out shows the refresh light.
+        local lit = aura.refresh and refreshOf(what)
+        if lit and not b.light then b.light = newLight(btn) end
+        if b.light then
+            paintLight(b.light, btn, size)
+            for _, t in pairs(b.light) do t:SetShown(lit ~= nil and lit ~= false) end
         end
         b.icon:SetTexture(aura.icon)
         b.time:SetText(aura.time or "")

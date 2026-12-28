@@ -102,6 +102,7 @@ function Clicks.Focus(q)
     if not (ST and ST.SetSuperTrackedQuestID) then return end
     local on = ST.GetSuperTrackedQuestID and ST.GetSuperTrackedQuestID() == q.id
     if DUI.Sound then DUI.Sound.Play("click") end   -- same click as the journal's Focus
+    if on and ns.Route then ns.Route.LetGo(q.id) end
     DUI.SafeCall(ST.SetSuperTrackedQuestID, on and 0 or q.id)
 end
 
@@ -178,8 +179,7 @@ function Clicks.Achievement(a, button, f)
         end
         return
     end
-    if InCombatLockdown() then refuse(Clicks.IN_COMBAT); return end
-    if type(OpenAchievementFrameToAchievement) == "function" then OpenAchievementFrameToAchievement(a.id) end
+    DUI.ShowAchievement(a.id)
 end
 
 function Clicks.OnClick(f, button)

@@ -277,7 +277,8 @@ function Cast.Layout(p)
     local function own(t) local n = tonumber(t.size) or 0; return n > 0 and n or size end
     Style.SetTextSize(c.text, own(spell))
     Style.SetTextSize(c.time, own(time))
-    Style.SetTextSize(c.target, size)
+    local aim = tonumber(cfg.castTargetSize) or 0
+    Style.SetTextSize(c.target, aim > 0 and aim or size)
     DUI.Palette.Paint(c.text, "SetTextColor", type(spell.color) == "table" and spell.color or Style.INK.VALUE, 1)
     DUI.Palette.Paint(c.time, "SetTextColor", type(time.color) == "table" and time.color or Style.INK.VALUE, 1)
     c.timeTotal = time.format == "total"
@@ -291,18 +292,12 @@ function Cast.Layout(p)
     local edge = g and (g.cutTop + g.lean * (0.5 + Cast.TEXT * 0.5)) or 0
     local rightPad, leftPad = T + 2 + edge, 3
     local sPos, tPos = spell.pos or "left", time.pos or "right"
-    -- What the text at the bar's left end hangs off: the bar, or the room kept
-    -- there for the lock of a cast that can't be interrupted.
-    local left, leftEnd = c.bar, "LEFT"
-    if DUI.IS_RETAIL and cfg.castKickColor == true then
-        left, leftEnd = DUI.Interrupt.LayLock(c.look, c.over, h), "RIGHT"
-    end
     local sx, sy = tonumber(spell.x) or 0, tonumber(spell.y) or 0
     local tx, ty = tonumber(time.x) or 0, tonumber(time.y) or 0
     c.time:ClearAllPoints()
     if tPos == "left" then
         c.time:SetJustifyH("LEFT")
-        c.time:SetPoint("LEFT", left, leftEnd, leftPad + tx, ty)
+        c.time:SetPoint("LEFT", c.bar, "LEFT", leftPad + tx, ty)
     elseif tPos == "center" then
         c.time:SetJustifyH("CENTER")
         c.time:SetPoint("CENTER", c.bar, "CENTER", tx, ty)
@@ -313,11 +308,12 @@ function Cast.Layout(p)
     -- The target's name sits left of the time while the time is at the right end,
     -- else at that end itself.
     local timeRight = c.timeOn and tPos == "right"
+    local ax, ay = tonumber(cfg.castTargetX) or 0, tonumber(cfg.castTargetY) or 0
     c.target:ClearAllPoints()
     if timeRight then
-        c.target:SetPoint("RIGHT", c.time, "LEFT", -4, -ty)
+        c.target:SetPoint("RIGHT", c.time, "LEFT", -4 + ax, -ty + ay)
     else
-        c.target:SetPoint("RIGHT", c.bar, "RIGHT", -(rightPad - 3), 0)
+        c.target:SetPoint("RIGHT", c.bar, "RIGHT", -(rightPad - 3) + ax, ay)
     end
     -- What sits at the right end, for a spell name on the left to stop at. Its width
     -- can be secret (the target's name is), which is fine to anchor to; nothing
@@ -327,9 +323,10 @@ function Cast.Layout(p)
     c.text:ClearAllPoints()
     c.text:SetJustifyH(sPos == "right" and "RIGHT" or sPos == "center" and "CENTER" or "LEFT")
     if sPos == "left" then
-        c.text:SetPoint("LEFT", left, leftEnd, leftPad + sx, sy)
+        c.text:SetPoint("LEFT", c.bar, "LEFT", leftPad + sx, sy)
         if rightOf then
-            c.text:SetPoint("RIGHT", rightOf, "LEFT", -3, sy - (rightOf == c.time and ty or 0))
+            c.text:SetPoint("RIGHT", rightOf, "LEFT", -3 - (rightOf == c.target and ax or 0),
+                sy - (rightOf == c.time and ty or ay))
         else
             c.text:SetPoint("RIGHT", c, "RIGHT", -rightPad + sx, sy)
         end
@@ -342,10 +339,11 @@ function Cast.Layout(p)
         c.text:SetPoint("LEFT", c, "LEFT", room + sx, sy)
         c.text:SetPoint("RIGHT", c, "RIGHT", -room + sx, sy)
     else
-        c.text:SetPoint("LEFT", left, leftEnd, leftPad + sx, sy)
+        c.text:SetPoint("LEFT", c.bar, "LEFT", leftPad + sx, sy)
         c.text:SetPoint("RIGHT", c, "RIGHT", -rightPad + sx, sy)
     end
     c.text:SetWordWrap(false)
+    ns.Cues.LayoutCast(p)
 end
 
 local WHITE = CreateColor(1, 1, 1, 1)
@@ -479,6 +477,7 @@ function Cast.Update(p)
     c.icon:SetTexture(texture)
     c.time:SetShown(textOn("time"))
     Cast.UpdateTarget(c, u)
+    ns.Cues.ShowCast(p)
     Cast.Unkick(p)
     paintBar(c)
     Cast.UpdateKickMark(c)
@@ -489,29 +488,7 @@ function Cast.Update(p)
     Cast.Painted(p)
 end
 
--- The cast's target in its class color (castTarget, on by default). The client
--- always hands the name and class over secret, so both go whole to the text: the
--- name to SetText, the class through the game's own class color to SetTextColor.
--- No answer (an area spell, a self cast) leaves it empty.
-local function classRGB(class)
-    local col = C_ClassColor.GetClassColor(class)
-    if type(col) ~= "table" then return nil end
-    return col.r, col.g, col.b
-end
-
-local function targetColor(fs, class)
-    if type(class) ~= "nil" and C_ClassColor and C_ClassColor.GetClassColor then
-        -- A secret class gives a color that can count as secret itself. A text still
-        -- takes its numbers, so they go on whole; only a refused read stays white.
-        local ok, r, g, b = pcall(classRGB, class)
-        if ok and type(r) ~= "nil" then
-            fs:SetTextColor(r, g, b)
-            return
-        end
-    end
-    Style.InkText(fs, "VALUE")
-end
-
+-- The cast's target in its class color (castTarget), left of the time.
 function Cast.UpdateTarget(c, u)
     local fs = c.target
     if ns.cfg.castTarget == false or type(UnitSpellTargetName) ~= "function" then
@@ -519,15 +496,7 @@ function Cast.UpdateTarget(c, u)
         fs:Hide()
         return
     end
-    local ok, name = pcall(UnitSpellTargetName, u)
-    if not ok or type(name) == "nil" then name = "" end
-    fs:SetText(name)
-    local class
-    if type(UnitSpellTargetClass) == "function" then
-        local got, cls = pcall(UnitSpellTargetClass, u)
-        if got then class = cls end
-    end
-    targetColor(fs, class)
+    DUI.CastTarget.Write(fs, u)
     fs:Show()
 end
 
@@ -589,6 +558,7 @@ function Cast.ShowSample(p, s)
     c.friendly = p.friendly == true
     c.look.sample = s.look == "wait" and "wait" or "ready"
     paintBar(c)
+    ns.Cues.SampleCast(p, s.cue)
     c.leaving = nil
     DUI.Motion.AlphaTo(c, 1, 0)
     Cast.Painted(p)
@@ -613,6 +583,7 @@ function Cast.Stop(p, snap)
     c.duration = nil
     stopTime(c)
     DUI.Interrupt.HideMark(c.kickMark)
+    ns.Cues.EndCast(p, snap or not c:IsShown())
     if snap or not c:IsShown() then
         c.leaving = nil
         DUI.Motion.AlphaTo(c, 0, 0, true)
@@ -655,6 +626,7 @@ function Cast.Interrupted(p)
     c.text:SetText(INTERRUPTED or "Interrupted")
     c.time:Hide()
     c.target:Hide()
+    ns.Cues.EndCast(p)
     flashHit(c)
     Cast.Painted(p)
     C_Timer.After(Cast.INTERRUPTED_FOR, function()

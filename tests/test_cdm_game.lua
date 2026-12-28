@@ -1980,3 +1980,237 @@ T.test("cdm game: the out-of-range tint takes the icon's shape", function()
     T.eq(#tint.__masks, 0, "square again")
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
+
+-- Procs on icons with keybinds on: Hot Streak shows Pyroblast's key. The row is the
+-- talent (400624), linked to the buff (400625).
+local HOTSTREAK, PYRO = 400624, 11366
+local function mage()
+    local DUI, AB, D = classWorld("MAGE", HOTSTREAK, { HOTSTREAK, PYRO })
+    C_Spell.GetSpellName = function(id) return ({ [HOTSTREAK] = "Hot Streak", [PYRO] = "Pyroblast", [18809] = "Pyroblast" })[id] end
+    C_Spell.GetSpellTexture = function(id) return id end
+    -- The bar holds the highest rank; the name finds it.
+    stub.slots[2] = { texture = "t", spellID = 18809 }
+    stub.bindings["ACTIONBUTTON2"] = { "Q" }
+    AB.Keys.OnEvent("UPDATE_BINDINGS"); stub.RunTimers()
+    local id = CW.ID(HOTSTREAK, BUFFS)
+    D.AddPiece(D.Current(), id, "icon", 0, 0)
+    pass(AB)
+    CW.Aura("player", 400625); stub.RunTimers()
+    local function key()
+        local l = AB.Cooldowns.KeyLabel(CW.Item(id))
+        return l and l:IsShown() and l.text:GetText() or nil
+    end
+    local function asking()
+        local spec = DUI.Widgets.Asking()
+        return spec ~= nil and spec.key == AB.CdmOwn.OFFER_KEY
+    end
+    return DUI, AB, D, id, key, asking
+end
+
+T.test("cdm game: a new profile's Hot Streak shows Pyroblast's key, and nobody is asked", function()
+    local DUI, AB, _, _, key, asking = mage()
+    T.isnil(key(), "keybinds are off")
+    DUI:Set("ActionBars", "cdmKeybinds", true); pass(AB)
+    T.eq(key(), "Q")
+    T.falsy(asking())
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm game: a profile from before keeps its procs without a key until its player says yes", function()
+    local DUI, AB, D, id, key, asking = mage()
+    local p = { modules = { ActionBars = { barsUpgrade = 5, cdmKeybinds = true } } }
+    AB.UpgradeBars(p)
+    T.eq(p.modules.ActionBars.cdmProcKeys, false, "pinned"); T.eq(p.modules.ActionBars.cdmProcOffer, true, "marked")
+    p = { modules = {} }
+    AB.UpgradeBars(p)
+    T.isnil(p.modules.ActionBars.cdmProcKeys, "a new profile isn't")
+
+    local function old()
+        DUI:Set("ActionBars", "cdmProcKeys", false); DUI:Set("ActionBars", "cdmProcOffer", true)
+    end
+    old(); pass(AB)
+    T.falsy(asking(), "keybinds off: nothing to ask")
+    -- In a fight it waits.
+    stub.combat = true
+    DUI:Set("ActionBars", "cdmKeybinds", true); pass(AB)
+    T.falsy(asking(), "never in a fight")
+    stub.combat = false
+    stub.FireEvent("PLAYER_REGEN_ENABLED"); stub.RunTimers(); pass(AB)
+    T.truthy(asking(), "asked once it's over")
+    T.isnil(key(), "no key while it's asked")
+    T.falsy(AB.CdmCard.Fallback("keyShown", D.Current(), id), "the card says so too")
+    -- No: nothing changes, and it isn't asked again.
+    DUI.Widgets.Answer(false); stub.RunTimers(); pass(AB)
+    T.isnil(key()); T.falsy(asking()); T.eq(DUI:Get("ActionBars", "cdmProcOffer"), false)
+    -- Its own card still can.
+    D.SetLook(D.Current(), id, "keyShown", true); pass(AB)
+    T.eq(key(), "Q", "switched on for this icon")
+    D.SetLook(D.Current(), id, "keyShown", false); pass(AB)
+    T.isnil(key())
+    D.Current().pieces[id].look = nil
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm game: yes to the question puts keys on the procs", function()
+    local DUI, AB, _, _, key, asking = mage()
+    DUI:Set("ActionBars", "cdmProcKeys", false); DUI:Set("ActionBars", "cdmProcOffer", true)
+    DUI:Set("ActionBars", "cdmKeybinds", true); pass(AB); stub.RunTimers()
+    T.truthy(asking())
+    DUI.Widgets.Answer(true); stub.RunTimers(); pass(AB)
+    T.eq(key(), "Q"); T.falsy(asking())
+    T.eq(DUI:Get("ActionBars", "cdmProcOffer"), false)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm game: a buff with no game icon goes by the game's spell alert where there is one", function()
+    local DUI, AB, D, R, Fx = classWorld("MAGE", HOTSTREAK, { HOTSTREAK, PYRO })
+    local id = CW.ID(HOTSTREAK, BUFFS)
+    local set = D.Current()
+    D.AddPiece(set, id, "icon", 0, 0)
+    set.pieces[id].upGlow = true
+    -- The game's buff row is hidden in its Edit Mode, so it has no icon to ask.
+    CW.Setting("BuffIconCooldownViewer", "VisibleSetting", Enum.CooldownViewerVisibleSetting.Hidden)
+    pass(AB)
+    local h = AB.CdmAuras.Frame(id)
+    T.truthy(h and h.selfWord, "drawn by Daylight UI, by " .. tostring(R.DrawnBy(id)))
+    stub.EnterCombat()
+    T.falsy(Fx.GlowShown(h))
+    local sid = next(h.ids)
+    stub.FireEvent("SPELL_ACTIVATION_OVERLAY_SHOW", sid); stub.RunTimers()
+    T.truthy(Fx.GlowShown(h), "landed")
+    stub.FireEvent("SPELL_ACTIVATION_OVERLAY_HIDE", sid); stub.RunTimers()
+    T.falsy(Fx.GlowShown(h), "gone")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- When ready and On cooldown both on Hide leave the buff as the only thing that
+-- shows the piece. Hidden, it has given up its spot, and it stayed gone for good
+-- when the shield came up: only taking the piece off and adding it again helped.
+local PW_SHIELD = 17
+for _, shape in ipairs({ "icon", "bar" }) do
+for _, row in ipairs({ ESSENTIAL, BUFFS }) do
+for _, fight in ipairs({ false, true }) do
+T.test(string.format("cdm game: hidden while ready and on cooldown, it still shows while the buff is up (%s, row %d, fight %s)",
+    shape, row, tostring(fight)), function()
+    local shield = row == BUFFS and 10901 or PW_SHIELD
+    local DUI, AB, D, R = classWorld("PRIEST", PW_SHIELD, { PW_SHIELD })
+    local id = CW.ID(shield, row)
+    local set = D.Current()
+    D.AddPiece(set, id, shape, 0, 0)
+    local p = set.pieces[id]
+    p.track, p.onReady, p.onCd = "both", "hide", "hide"
+    pass(AB)
+    local function item()
+        if R.DrawnBy(id) == "game" then return CW.Item(id) end
+        return shape == "bar" and AB.CdmBars.AuraFrame(id) or AB.CdmOwn.Frame(id)
+    end
+    T.eq(item():GetAlpha(), 0, "ready: hidden")
+    if fight then stub.EnterCombat(); stub.RunTimers() end
+    for turn = 1, 2 do
+        stub.FireEvent("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-" .. turn, PW_SHIELD)
+        CW.Cooldown(PW_SHIELD, 4)
+        CW.Aura("player", PW_SHIELD, { duration = 30 }); stub.RunTimers()
+        T.eq(item():GetAlpha(), 1, "the shield is up: shown")
+        stub.Advance(4); CW.Cooldown(PW_SHIELD, nil); stub.RunTimers()
+        T.eq(item():GetAlpha(), 1, "ready again, the shield still up: shown")
+        CW.Unaura("player", PW_SHIELD); stub.RunTimers()
+        T.eq(item():GetAlpha(), 0, "the shield is gone: hidden")
+    end
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+end
+end
+end
+
+-- The client moves a bar's fill one whole unit of the bar's own scale at a time, and its
+-- hard edge lands on whole pixels, so a long time ticked down (a player's videos). Seen
+-- in game: only a bar at an eighth of the scale with a soft end glides. Everything on
+-- the bar has to stay its normal size, and with Smooth bars off it's all undone.
+local function fineBar(DUI, bar, on, what, texts)
+    local fill = bar:GetStatusBarTexture()
+    T.eq(bar:GetScale(), on and 1 / 8 or 1, what .. ": the bar's own scale")
+    T.eq(fill:GetNumMaskTextures(), on and 1 or 0, what .. ": the soft end")
+    if on then
+        local m = fill:GetMaskTexture(1)
+        T.eq(m.__texture, DUI.MEDIA .. "mask-soft-end.png", what)
+        T.near(m:GetWidth() / 8, 8 * DUI.Pixel.Px(bar:GetParent(), 1), 0.001, what .. ": one pixel of it is soft")
+    end
+    for name, part in pairs(texts) do
+        T.near(part:GetEffectiveScale(), bar:GetParent():GetEffectiveScale(), 0.0001, what .. ": normal size: " .. name)
+    end
+end
+
+T.test("cdm bars: Smooth bars glides: fine steps and a soft end, aura and cooldown bars", function()
+    local DUI, AB, D = classWorld("PALADIN", 20154, { 20154, 853 })
+    DUI.DB.General().motion = true
+    local set = D.Current()
+    D.AddPiece(set, "s20154", "bar", 0, 0); D.SetTrack(set, "s20154", "aura")
+    D.AddPiece(set, "s853", "bar", 0, -96); D.SetTrack(set, "s853", "cooldown")
+    pass(AB)
+    local h, f = AB.CdmBars.AuraFrame("s20154"), AB.CdmBars.CooldownFrame("s853")
+    local btn = h.containers[1].c.__groups.a.button
+    local parts = h.parts[btn]
+    local _, _, _, x = parts.bar:GetPoint(1)
+    local function both(on, what)
+        fineBar(DUI, parts.bar, on, "aura bar, " .. what, { time = parts.time, name = parts.name })
+        fineBar(DUI, f.Bar, on, "cooldown bar, " .. what, { time = f.Timer, name = f.Bar.Name })
+        local _, _, _, now = parts.bar:GetPoint(1)
+        T.near(now * parts.bar:GetScale(), x / 8, 0.001, "the aura bar's spot, " .. what)
+    end
+    both(true, "on")
+    pass(AB); pass(AB)
+    both(true, "after more passes")
+    DUI.DB.General().smoothBars = false
+    DUI:NotifyStyleChanged(); stub.RunTimers(); pass(AB)
+    both(false, "off")
+    DUI.DB.General().smoothBars = true
+    DUI:NotifyStyleChanged(); stub.RunTimers(); pass(AB)
+    both(true, "on again")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm bars: Smooth bars glides on the game's own buff bar, and gives it back whole", function()
+    local DUI, AB, D, R = world({ bars = { 199613 } })
+    DUI.DB.General().motion = true
+    local id = CW.ID(WALL, BUFFS)
+    local set = D.Current()
+    D.AddPiece(set, id, "bar", 0, 0)
+    set.pieces[id].track = "buff"
+    pass(AB)
+    CW.Aura("player", WALL); stub.RunTimers(); pass(AB)
+    local item = CW.Item(id)
+    T.eq(R.DrawnBy(id), "game", "the game's bar")
+    local texts = { name = item.Bar.Name, time = item.Bar.Duration }
+    fineBar(DUI, item.Bar, true, "in the layout", texts)
+    local clock = AB.BuffBars.Clock(id)
+    if clock and clock.item then
+        T.near(clock:GetEffectiveScale(), item:GetEffectiveScale(), 0.0001, "Daylight UI's time on it")
+    end
+    local _, _, _, x = item.Bar:GetPoint(1)
+    D.RemovePiece(set, id)
+    pass(AB)
+    fineBar(DUI, item.Bar, false, "let go", texts)
+    local _, _, _, now = item.Bar:GetPoint(1)
+    T.near(now, x / 8, 0.001, "still in the same spot")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- A bar animation picks its art by the bar's height, which an eighth of the scale
+-- would make eight times too tall.
+T.test("cdm bars: a gliding bar's animation still sees its real height", function()
+    local DUI, AB, D = classWorld("PALADIN", 853, { 853 })
+    DUI.DB.General().motion = true
+    AB.db.cdmBarFx = { style = "comet" }
+    local set = D.Current()
+    D.AddPiece(set, "s853", "bar", 0, 0); D.SetTrack(set, "s853", "cooldown")
+    pass(AB)
+    local f = AB.CdmBars.CooldownFrame("s853")
+    f.Bar:SetSize(200 * 8, 10 * 8)
+    DUI.BarFx.Refresh()
+    local thin
+    for _, t in ipairs({ f.Bar:GetRegions() }) do
+        if type(t.__texture) == "string" and t.__texture:find("barfx-comet", 1, true) then thin = t.__texture end
+    end
+    T.truthy(thin and thin:find("-thin", 1, true), "a 10 high bar wears the thin art: " .. tostring(thin))
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)

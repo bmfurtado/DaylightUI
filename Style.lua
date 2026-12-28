@@ -557,6 +557,32 @@ Style.INK = {
     MONEY = { 1, 0.82, 0 },         -- gold
 }
 
+-- A color per stat, in tooltips and the character window: melee stats warm, caster
+-- stats blue and violet, defense steel, healing and health green.
+do
+    local MELEE, CASTER, DEFENSE = { 0.94, 0.48, 0.42 }, { 0.80, 0.62, 1.00 }, { 0.70, 0.80, 0.92 }
+    Style.STAT_COLORS = {
+        Strength = MELEE, ["Attack Power"] = MELEE, ["Ranged Attack Power"] = MELEE,
+        Agility = { 0.96, 0.80, 0.42 }, ["Attack Speed"] = { 0.96, 0.80, 0.42 },
+        Stamina = { 0.96, 0.64, 0.38 },
+        Intellect = { 0.46, 0.70, 1.00 },
+        Spirit = { 0.52, 0.88, 0.84 },
+        Hit = { 1.00, 0.86, 0.56 }, Crit = { 1.00, 0.62, 0.48 },
+        ["Spell Power"] = CASTER, ["Spell Damage"] = CASTER,
+        ["Spell Hit"] = { 0.62, 0.76, 1.00 }, ["Spell Crit"] = { 0.90, 0.64, 1.00 },
+        ["Spell Penetration"] = { 0.72, 0.56, 0.96 },
+        Healing = Style.INK.GOOD, ["Health per 5 sec"] = Style.INK.GOOD,
+        Defense = DEFENSE, Dodge = DEFENSE, Parry = DEFENSE, Block = DEFENSE, ["Block Value"] = DEFENSE,
+        Armor = { 0.82, 0.77, 0.68 },
+        ["All Resistances"] = { 0.92, 0.86, 0.74 },
+    }
+    if DUI.IS_RETAIL then
+        local S = Style.STAT_COLORS
+        S["Critical Strike"], S.Haste, S.Mastery, S.Versatility = S.Crit, S["Attack Speed"], CASTER, DEFENSE
+        S.Leech, S.Avoidance, S.Speed = Style.INK.GOOD, DEFENSE, S["Attack Speed"]
+    end
+end
+
 -- Retail's specs, by spec id: a color for the spec's name wherever it is written.
 -- Picked from what the spec is about, bright enough to read on a dark window, and
 -- far enough apart within a class to tell its specs at a glance.
@@ -3621,6 +3647,103 @@ function Style.AngleFill(bar, side, cut, under)
     if DUI.BarFx then DUI.BarFx.Angled(bar) end
 end
 
+-- A bar that glides. The client moves a fill one whole unit of its bar's own scale
+-- at a time and draws its hard end on whole pixels, so a long time ticks down. At an
+-- eighth of the scale, eight times the size and with its last pixel fading out, it
+-- glides (both are needed). Offsets and sizes on such a bar are in its small units
+-- (Style.BarUnits to one normal one); texts and frames on it are kept at normal size
+-- by Style.FullSize, their own offsets too.
+do -- its own locals: the file is near Lua's limit of 200
+local FINE = 8
+local SOFT_END = DUI.MEDIA .. "mask-soft-end.png"
+local SOFT_PX = 8 -- the mask's width in screen pixels; the image fades over its last eighth
+local fineBars = setmetatable({}, { __mode = "k" }) -- bar -> { on, fill, scaled, parts }
+local fullOn = setmetatable({}, { __mode = "k" })   -- part -> the bar it is kept full size on
+
+function Style.BarUnits(bar)
+    local f = fineBars[bar]
+    return f and f.scaled and FINE or 1
+end
+
+function Style.FullSize(bar, part)
+    local was = fullOn[part]
+    if was ~= bar then
+        if was and fineBars[was] then fineBars[was].parts[part] = nil end
+        fullOn[part] = bar
+        local f = fineBars[bar]
+        if not f then
+            f = { parts = setmetatable({}, { __mode = "k" }) }
+            fineBars[bar] = f
+        end
+        f.parts[part] = true
+    end
+    part:SetScale(Style.BarUnits(bar))
+end
+
+-- Changes a bar's scale and keeps it exactly where and as big as it was.
+local function rescale(bar, f, on)
+    local by = on and FINE or 1 / FINE
+    f.scaled = on
+    bar:SetScale(on and 1 / FINE or 1)
+    local w, h = bar:GetWidth(true), bar:GetHeight(true)
+    if type(w) == "number" and not DUI.IsSecret(w) and w > 0 then bar:SetWidth(w * by) end
+    if type(h) == "number" and not DUI.IsSecret(h) and h > 0 then bar:SetHeight(h * by) end
+    for i = 1, bar:GetNumPoints() do
+        local point, rel, to, x, y = bar:GetPoint(i)
+        if type(x) == "number" and type(y) == "number" and not DUI.IsSecret(x) and not DUI.IsSecret(y) then
+            bar:SetPoint(point, rel, to, x * by, y * by)
+        end
+    end
+    for part in pairs(f.parts) do part:SetScale(on and FINE or 1) end
+end
+
+-- inherits (true): a bar sitting on a fine one, which has the small scale already.
+function Style.FineBar(bar, on, inherits)
+    on = on and true or false
+    local f = fineBars[bar]
+    if not on and not (f and f.on) then return end
+    if not f then
+        f = { parts = setmetatable({}, { __mode = "k" }) }
+        fineBars[bar] = f
+    end
+    local fill = bar:GetStatusBarTexture()
+    if not fill then return end
+    local m = fillMask[bar]
+    local width = DUI.Pixel.Px(inherits and bar or bar:GetParent(), SOFT_PX) * (inherits and 1 or FINE)
+    if f.on == on and f.fill == fill and (not on or f.width == width) then return end
+    if not inherits and (f.scaled or false) ~= on then rescale(bar, f, on) end
+    if f.fill and f.fill ~= fill and m and m.added then
+        f.fill:RemoveMaskTexture(m)
+        m.added = false
+    end
+    f.on, f.fill, f.width = on, fill, width
+    fill:SetSnapToPixelGrid(not on)
+    fill:SetTexelSnappingBias(on and 0 or 1)
+    if on then
+        m = m or bar:CreateMaskTexture()
+        fillMask[bar] = m
+        m:SetTexture(SOFT_END, "CLAMP", "CLAMP")
+        m:SetSnapToPixelGrid(false)
+        m:SetTexelSnappingBias(0)
+        m:ClearAllPoints()
+        m:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+        m:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+        m:SetWidth(width)
+        if not m.added then
+            fill:AddMaskTexture(m)
+            m.added = true
+        end
+    elseif m and m.added then
+        fill:RemoveMaskTexture(m)
+        m.added = false
+    end
+    -- Everything laid over the fill fades out with it.
+    for tex in pairs(fillOver[bar] or {}) do shareEdge(tex, m) end
+    Style.ResyncMasks(fill)
+    if DUI.BarFx then DUI.BarFx.Angled(bar, true) end
+end
+end
+
 -- The colors a bar's fill was last painted with, kept for the bar styles
 -- (the game can't tell a texture's gradient back). lo, hi are color objects
 -- or { r, g, b }; a plain color is both ends.
@@ -3692,6 +3815,17 @@ function Style.FollowFill(bar, tex)
 end
 
 function Style.GetFillMask(bar) return fillMask[bar] end
+
+-- A frame over a bar for a layer that fades or that a secret answer shows and
+-- hides. A texture painted as a gradient ignores SetAlpha and
+-- SetAlphaFromBoolean, so its alpha has to go on the frame around it.
+-- It shares the bar's level, so draw layers still decide what lies on top.
+function Style.FadeGate(bar)
+    local gate = CreateFrame("Frame", nil, bar)
+    gate:SetAllPoints(bar)
+    gate:SetFrameLevel(bar:GetFrameLevel())
+    return gate
+end
 
 -- Layers that copy a fill's masks (Style.SameMasks), copied again whenever the
 -- fill's masks change (its bar laid out, its angled end moved).

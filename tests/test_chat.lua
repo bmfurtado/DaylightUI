@@ -23,6 +23,8 @@ local function chatWindow(i, docked)
     cf:EnableMouseWheel(true)
     for _, s in ipairs(CHAT_FRAME_TEXTURES) do cf:CreateTexture(name .. s) end
     for _, s in ipairs(CHAT_FRAME_TEXTURES) do _G[name .. s]:SetTexture("art") end
+    -- Every line is drawn in here (ScrollingMessageFrameMixin's fontStringPool).
+    cf.FontStringContainer = CreateFrame("Frame", nil, cf)
     cf.buttonFrame = CreateFrame("Frame", name .. "ButtonFrame", cf)
     cf.ScrollBar = CreateFrame("Frame", nil, cf)
     cf.ScrollBar:Show()
@@ -101,7 +103,7 @@ local function chatWindow(i, docked)
     function cf:AddOnDisplayRefreshedCallback(fn) table.insert(self.onDisplayRefreshedCallbacks, fn) end
     function cf:FakeRefresh()
         for n = 1, #self.lines do
-            local line = self.visibleLines[n] or self:CreateFontString()
+            local line = self.visibleLines[n] or self.FontStringContainer:CreateFontString()
             self.visibleLines[n] = line
             local e = self.historyBuffer:GetEntryAtIndex(n)
             line.messageInfo = e
@@ -131,8 +133,9 @@ end
 -- style is "classic" (the game's windows, most tests here) unless asked for
 -- "daylight" (the Daylight chat box, the module's default).
 -- infopanel: the info panel loaded too, in its own fake world (tests/panelworld.lua).
-local function login(before, style, infopanel)
-    local DUI = stub.Load({ chat = true, infopanel = infopanel, before = function()
+-- game: "retail", or WoW: Forever without it.
+local function login(before, style, infopanel, game)
+    local DUI = stub.Load({ chat = true, infopanel = infopanel, game = game, before = function()
         if infopanel then require("panelworld").world() end
         _G.CHAT_FRAMES = {}
         _G.CHAT_FRAME_TEXTURES = { "Background", "TopLeftTexture", "ButtonFrameBackground" }
@@ -2755,12 +2758,12 @@ end)
 -- The Daylight chat box (Box.lua)
 -- ---------------------------------------------------------------------
 
-local function daylight(before)
+local function daylight(before, game)
     login(function()
         _G.ChatTypeInfo = { SYSTEM = { id = 1, r = 1, g = 1, b = 0 }, LOOT = { id = 2, r = 0, g = 0.7, b = 0 },
                             GUILD = { id = 3, r = 0.2, g = 1, b = 0.2 }, SAY = { id = 4, r = 1, g = 1, b = 1 } }
         if before then before() end
-    end, "daylight")
+    end, "daylight", nil, game)
     return stub.chatModule.Box, DaylightUIChatBox
 end
 
@@ -4924,6 +4927,68 @@ T.test("chat daylight: a combat log tab shows the game's combat log in the chat'
     T.truthy(box:IsShown())
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
+
+-- The game's chat settings window (ChatConfigFrame.lua, the same in both games). It
+-- shows the settings of the window in CURRENT_CHAT_FRAME_ID, which only a right-click
+-- on a game tab sets, and its Combat page only when that's the combat log.
+local function chatConfig()
+    _G.CHAT_CONFIGURATION = "Settings"
+    _G.CURRENT_CHAT_FRAME_ID = nil
+    _G.UISpecialFrames = {}
+    _G.ShowUIPanel = function() error("opened through the game's panel manager") end
+    local f = CreateFrame("Frame", "ChatConfigFrame", UIParent)
+    f:Hide()
+    f.ChatTabManager = CreateFrame("Frame", nil, f)
+    function f.ChatTabManager:UpdateSelection(id)
+        _G.CURRENT_CHAT_FRAME_ID = id
+        f.page = id == 2 and "combat" or "chat"
+    end
+    f:SetScript("OnShow", function(self) self.ChatTabManager:UpdateSelection(_G.CURRENT_CHAT_FRAME_ID) end)
+    ChatFrame2:SetID(2)
+end
+
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("chat daylight: a combat log tab's menu opens the game's combat log settings (" .. game .. ")", function()
+        local Box = daylight(chatConfig, game == "retail" and "retail" or nil)
+        local Tabs, W = stub.chatModule.Tabs, DaylightUI.Widgets
+        local open, menu = W.OpenMenu, nil
+        W.OpenMenu = function(_, keys, values, _, onPick) menu = { keys = keys, values = values, onPick = onPick } end
+        Tabs.OpenMenu(UIParent, 1)
+        T.falsy((" " .. table.concat(menu.keys, " ") .. " "):find(" log ", 1, true), "not on a chat tab")
+        local i = Tabs.Add(true)
+        Box.Pick(i)
+        Tabs.OpenMenu(UIParent, i)
+        W.OpenMenu = open
+        T.eq(menu.keys[1], "log", "first in the menu")
+        T.eq(menu.values.log, "Settings", "the game's own word")
+
+        stub.combat = true   -- a fight doesn't stop it
+        menu.onPick("log")
+        T.truthy(ChatConfigFrame:IsShown(), "the window opens")
+        T.eq(ChatConfigFrame.page, "combat", "on the combat log's settings")
+
+        -- Escape hides every shown frame on the game's list.
+        local function escape()
+            for _, name in ipairs(UISpecialFrames) do
+                if _G[name]:IsShown() then _G[name]:Hide() end
+            end
+        end
+        escape()
+        T.falsy(ChatConfigFrame:IsShown(), "Escape closes it")
+        menu.onPick("log")
+        T.truthy(ChatConfigFrame:IsShown(), "and it opens again")
+        ChatConfigFrame:Hide()   -- its Okay button
+        for _, name in ipairs(UISpecialFrames) do
+            T.falsy(_G[name]:IsShown(), "closed: Escape is free for the next window")
+        end
+        local listed = #UISpecialFrames
+        menu.onPick("log")
+        menu.onPick("log")
+        T.eq(#UISpecialFrames, listed, "one stand-in, however often it opens")
+        stub.combat = false
+        T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    end)
+end
 
 T.test("chat daylight: the + and the row's empty space offer a new tab or a combat log tab", function()
     local Box = daylight()
@@ -7565,6 +7630,33 @@ T.test("chat daylight: a step of the watcher failing still keeps the game's wind
     T.truthy(#stub.errors > 0, "the failing step is still reported")
     stub.errors = {}
 end)
+
+-- Something can keep raising a parked window's alpha between two looks of the
+-- watcher (a player's video: up 10% every 0.05 s, back to 0 every 0.25 s), and the
+-- game's lines blinked behind the box's.
+for _, game in ipairs({ "forever", "retail" }) do
+    T.test("chat daylight: another addon raising a parked window never shows its lines (" .. game .. ")", function()
+        daylight(nil, game)
+        local function seen(cf) return cf:GetAlpha() * cf.FontStringContainer:GetAlpha() end
+        for _, cf in ipairs({ ChatFrame1, ChatFrame2 }) do
+            for i = 1, 4 do
+                cf:SetAlpha(i / 10)
+                T.eq(seen(cf), 0, cf:GetName() .. " raised to " .. i / 10)
+            end
+        end
+        -- The combat log tab shows the game's own window, lines and all, then puts it away.
+        local Tabs = stub.chatModule.Tabs
+        Tabs.ShowCombatLog(true, stub.chatModule.Box.main)
+        T.eq(seen(ChatFrame2), 1, "the combat log's lines show in its tab")
+        Tabs.ShowCombatLog(false)
+        ChatFrame2:SetAlpha(0.4)
+        T.eq(seen(ChatFrame2), 0, "and are gone after it")
+        DaylightUI:Set("Chat", "style", "classic")
+        stub.RunTimers()
+        T.eq(seen(ChatFrame1), 1, "the classic style shows the game's lines again")
+        T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+    end)
+end
 
 T.test("chat daylight: a plugin's formatter changes or drops a line; its links come back to it", function()
     local Box, box = daylight()

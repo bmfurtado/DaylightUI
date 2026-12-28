@@ -22,7 +22,7 @@ Profiles.PRESETS["Daylight Special"] = {
             possess = { fade = { delay = 2, mode = "float" } }, right = { fade = { delay = 2, target = false } },
             stance = { fade = { delay = 2, mode = "ooc" } }, totem = { fade = { delay = 2 } },
         },
-        barsUpgrade = 5, cdmGlow = "comet",   -- made after step 5: the pop-up panel keeps its default (on)
+        barsUpgrade = 6, cdmGlow = "comet",   -- nothing here predates step 6, so new defaults stay on
         look = {
             back = true, border = 2, borderColor = "custom", borderCustom = { 0, 0, 0 }, checkedBorder = true,
             glow = false, macroNames = false,
@@ -171,8 +171,8 @@ Profiles.PRESETS["Daylight Special"] = {
             slant = false, width = 190, y = -151,
         },
         pet = {
-            barFx = { health = { style = "flow" }, power = { style = "flow" } },
-            fade = { delay = 2, mode = "float" },
+            barFx = { power = { style = "flow" } }, fade = { delay = 2, mode = "float" }, showName = false,
+            showPower = false, slant = false, width = 60,
         },
         player = {
             barFx = {
@@ -345,7 +345,8 @@ Profiles.PRESET_WHOLE["Daylight Special"] = {
     positions = {
         ["actionbars.bagBar"] = { 491.1, -451.7 }, ["actionbars.bar2"] = { 226.2, -559.9 },
         ["actionbars.left"] = { 691.5, -425 }, ["actionbars.main"] = { -226.2, -559.9 },
-        ["actionbars.microMenu"] = { 491.1, -403.3 }, ["actionbars.right"] = { 691.5, -556 },
+        ["actionbars.microMenu"] = { 491.1, -403.3 }, ["actionbars.pet"] = { -226.1, -521.7 },
+        ["actionbars.right"] = { 691.5, -556 },
         ["actionbars.stance"] = { -398.1, -507.9 }, ["actionbars.totemtimers"] = { -143.9, -272.1 },
         chat = { -829.8, -436.2 },
         ["chat.side"] = { 931.2, -472.6 }, ["game.AlertFrame"] = { 270, -170 },
@@ -359,6 +360,7 @@ Profiles.PRESET_WHOLE["Daylight Special"] = {
         ["unitframes.arena"] = { 707.8, 101.3 }, ["unitframes.focustarget"] = { 697.7, -137.2 },
         ["unitframes.leader"] = { -1061.6, -182.5 },
         ["unitframes.party"] = { [1] = -981, [2] = 193.7, at = "BOTTOM", ax = -981, ay = 90.7 },
+        ["unitframes.pet"] = { -295.6, -448.3 },
         ["unitframes.player"] = { -187.6, -406.6 }, ["unitframes.playerCastbar"] = { 0, -226.2 },
         ["unitframes.playerPortrait"] = { 0, -558.8 }, ["unitframes.playerPower"] = { 0.6, -247.5 },
         ["unitframes.pull"] = { 0, 142.8 },

@@ -2121,6 +2121,52 @@ T.test("cdm effects: Buff only rests old cooldown settings its card no longer sh
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
+T.test("cdm effects: Proc only shows a cooldown just while the game lights it up", function()
+    local DUI, AB, set, ess = fxWorld()
+    withCooldowns(ess)
+    T.truthy(AB.CdmData.SetSpellValue(set, 11, "track", "proc"))
+    pass(AB)
+    T.eq(ess[1]:GetAlpha(), 0, "no proc: hidden")
+    T.eq(ess[2]:GetAlpha(), 1, "the others stay")
+    ActionButtonSpellAlertManager:ShowAlert(ess[1])
+    T.eq(ess[1]:GetAlpha(), 1, "lit: shown")
+    ActionButtonSpellAlertManager:HideAlert(ess[1])
+    T.eq(ess[1]:GetAlpha(), 0, "and gone with it")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm effects: Glow on proc lights a spell added by its ID, which Daylight UI draws", function()
+    local DUI, AB, set = fxWorld()
+    local C, Fx = AB.CdmCustom, AB.CdmEffects
+    C.Learned = function(key) return tonumber(key:match("%d+")) end
+    AB.CdmOwn.Forget()
+    AB.CdmData.AddPiece(set, "s14251", "icon", 0, 0)   -- Riposte
+    set.pieces.s14251.track = "cooldown"
+    pass(AB)
+    local item = AB.CdmOwn.Frame("s14251")
+    T.falsy(Fx.GlowShown(item))
+    stub.overlay[14251] = true
+    stub.FireEvent("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", 14251); stub.RunTimers()
+    T.truthy(Fx.GlowShown(item), "lit")
+    stub.overlay[14251] = nil
+    stub.FireEvent("SPELL_ACTIVATION_OVERLAY_GLOW_HIDE", 14251); stub.RunTimers()
+    T.falsy(Fx.GlowShown(item))
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("cdm effects: the game's proc ring never shows with Daylight UI's glow", function()
+    local DUI, AB, set, ess = fxWorld()
+    withCooldowns(ess)
+    pass(AB)
+    local ring = CreateFrame("Frame", nil, ess[1])
+    ess[1].SpellActivationAlert = ring
+    ActionButtonSpellAlertManager:ShowAlert(ess[1])
+    T.truthy(AB.CdmEffects.GlowShown(ess[1])); T.eq(ring:GetAlpha(), 0)
+    unplace(AB.CdmData, set, 11); pass(AB)
+    T.eq(ring:GetAlpha(), 1, "let go: the game's is back")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
 T.test("cdm effects: while ready fade or hide by alpha, back on cooldown; the global cooldown counts as ready", function()
     local DUI, AB, set, ess = fxWorld()
     local cds = withCooldowns(ess)

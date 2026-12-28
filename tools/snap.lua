@@ -91,6 +91,76 @@ local RECIPES = {
         box:SetPoint("BOTTOMRIGHT", ns.Arena.holder, "BOTTOMRIGHT", 110, -40)
         return box
       end },
+    tileinfo = { about = "retail: big defensive, lost max health and other phase on raid tiles [party: on the party's]",
+      game = "retail", world = "retailworld", without = { "actionbars", "bags", "quests", "auctionhouse" },
+      before = function(RW) RW.Player({ class = "MAGE" }) end,
+      open = function(DUI, arg)
+        local ns = DUI:GetModule("UnitFrames").ns
+        ns.Raid.SetEditing(20)
+        DUI.SetTestSolo({ arg == "party" and "party" or "raid" })
+        stub.RunTimers()
+        local at = arg == "party" and ns.Party.holder or ns.Raid.holder
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetPoint("TOPLEFT", at, "TOPLEFT", -40, 40)
+        box:SetPoint("BOTTOMRIGHT", at, "BOTTOMRIGHT", 40, -40)
+        return box
+      end },
+    healermana = { about = "retail: the healer mana list, test mode's three healers [up: growing up]",
+      game = "retail", world = "retailworld", without = { "actionbars", "bags", "quests", "auctionhouse" },
+      before = function(RW) RW.Player({ class = "MAGE" }) end,
+      open = function(DUI, arg)
+        local ns = DUI:GetModule("UnitFrames").ns
+        if arg == "up" then DUI:Set("UnitFrames", "healerMana.growUp", true); stub.RunTimers() end
+        DUI.SetTestSolo({ "healermana" })
+        stub.RunTimers()
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetPoint("TOPLEFT", ns.HealerMana.holder, "TOPLEFT", -15, 15)
+        box:SetPoint("BOTTOMRIGHT", ns.HealerMana.holder, "BOTTOMRIGHT", 15, -15)
+        return box
+      end },
+    platecues = { about = "retail: nameplate cues: important cast, cast at you, focus, not pulled, refresh light",
+      game = "retail", world = "retailworld", without = { "unitframes", "actionbars", "bags", "quests", "auctionhouse" },
+      before = function(RW) RW.Player({ class = "PRIEST" }) end,
+      open = function(DUI)
+        local ns = DUI:GetModule("Nameplates").ns
+        local S = ns.Sample
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetSize(560, 420); box:SetPoint("CENTER")
+        local bg = box:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.14, 0.15, 0.17, 1)
+        for i, v in ipairs({ { "cast", "cueView", "important" }, { "cast", "cueView", "you" }, { "target", "markView", "focus" },
+                             { "target", "markView", "idle" }, { "auras" } }) do
+            if v[2] then S[v[2]] = v[3] end
+            local s = S.New(v[1], box)
+            s.Refresh(270, 135)
+            s.frame:SetPoint("TOPLEFT", box, "TOPLEFT", 5 + ((i - 1) % 2) * 280, -5 - math.floor((i - 1) / 2) * 138)
+        end
+        return box
+      end },
+    bosstimeline = { about = "retail: the boss timeline with a warning under it [vertical] [page|pagevertical: its options page]",
+      game = "retail", world = "retailworld", without = { "unitframes", "actionbars", "bags", "quests", "auctionhouse", "nameplates" },
+      before = function(RW) RW.Player({ class = "PRIEST" }); require("bossworld").Install() end,
+      open = function(DUI, arg)
+        local BT, up = DUI.BossTimeline, arg == "vertical"
+        if arg == "page" or arg == "pagevertical" then
+            if arg == "pagevertical" then DUI:Set("general", "bossTimeline.dir", "vertical") end
+            DUI.OptionsPanel.Show("bosstimeline")
+            return _G.DaylightUIOptions
+        end
+        if up then DUI:Set("general", "bossTimeline.dir", "vertical") end
+        local box = CreateFrame("Frame", nil, UIParent)
+        box:SetSize(up and 700 or 660, up and 660 or 200); box:SetPoint("CENTER")
+        local bg = box:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.14, 0.15, 0.17, 1)
+        local v = BT.New(box)
+        v.frame:SetPoint(up and "LEFT" or "TOP", box, up and "LEFT" or "TOP", up and 130 or 0, up and 0 or -60)
+        v:Samples(true)
+        for _, e in pairs(v.entries) do DUI.Motion.AlphaTo(e.over, 1, 0); DUI.Motion.AlphaTo(e.name, e.wantName and 1 or 0, 0); DUI.Motion.AlphaTo(e.glow, e.hot and 1 or 0, 0) end
+        local lift = CreateFrame("Frame", nil, box); lift:SetFrameLevel(box:GetFrameLevel() + 6)
+        local p = DUI.BossWarnings.NewPanel(lift)
+        DUI.BossWarnings.Dress(p); DUI.BossWarnings.Fill(p, DUI.BossWarnings.SAMPLE)
+        p.line:SetWidth(p.room * 0.7)
+        p:SetPoint(up and "RIGHT" or "BOTTOM", box, up and "RIGHT" or "BOTTOM", up and -20 or 0, up and 0 or 16)
+        return box
+      end },
     raidpets = { about = "test mode's raid of 20 with the pets on [left|free: that spot] [wide: pets 20 px wider, 6 shorter]", open = function(DUI, arg)
         local ns = DUI:GetModule("UnitFrames").ns
         DUI:Set("UnitFrames", "raid.pets.show", true)
@@ -1463,7 +1533,7 @@ local RECIPES = {
             stub.RunTimers()
             return _G.DaylightUIBook
         end },
-    retailspells = { about = "retail: the spellbook, a Frost Death Knight's [page|scrolled|assist]", game = "retail", world = "spellworld",
+    retailspells = { about = "retail: the spellbook, a Frost Death Knight's [page|scrolled|assist|group|left]", game = "retail", world = "spellworld",
         before = function(SW)
             SW.world({})()
             require("retailworld").Resources({ runes = {} })
@@ -1477,6 +1547,15 @@ local RECIPES = {
             local ns = stub.book
             if arg == "scrolled" then ns.Spells.page.stack:ScrollTo(400) end
             if arg == "assist" then ns.RetailSpells.Hover({ assist = true }) end
+            if arg == "group" or arg == "left" then
+                -- A mage's worth of spells in the tray; "left": the group in the last column.
+                local g = SW.GROUPS[SW.PATH].spells
+                for i = 1, arg == "group" and 9 or 3 do g[#g + 1] = { spellID = 700000 + i, name = "Path " .. i, icon = 1002596 } end
+                if arg == "left" then table.remove(SW.book[1].items, 1) end
+                ns.Spells.Fill(ns.Spells.page)
+                for _, b in ipairs(ns.Spells.Cells()) do if b.cell.flyout then ns.Groups.Open(b); break end end
+                for _ = 1, 15 do stub.RunTimers(); local d = DaylightUI.Motion.Driver(); if d then stub.RunOnUpdate(d, 1 / 30) end end
+            end
             stub.RunTimers()
             return _G.DaylightUIBook
         end },
@@ -1765,6 +1844,50 @@ local RECIPES = {
             page.table.view:GetScript("OnSizeChanged")(page.table.view)
         end
         return R.frame
+    end },
+    achievements = { about = "retail: the achievements window [category|guild|stats|compare|versusstats|search|feats] (none: the first page)",
+      game = "retail", world = "achworld", without = { "module", "actionbars", "infopanel", "chat", "quests", "bags", "buffs", "auctionhouse" }, before = function(AW) AW.world(AW.Sample())() end, open = function(_, tab, AW)
+        local Win, ns = DaylightUI.Win, DaylightUI.Achievements
+        local function settle()
+            for _ = 1, 40 do
+                stub.RunTimers()
+                Win.Followers.Tick()
+                if ns.Scan.driver and ns.Scan.driver:IsShown() then stub.RunOnUpdate(ns.Scan.driver, 1 / 30) end
+                for _, d in ipairs({ Win.Feel.Driver() or false, DaylightUI.Motion.Driver() or false }) do
+                    if d then stub.RunOnUpdate(d, 1 / 30) end
+                end
+            end
+        end
+        if tab == "compare" or tab == "versusstats" then
+            stub.units.target = { name = "Thessaly", class = "MAGE", player = true, exists = true, level = 80 }
+            AW.Compare("target")
+            settle()
+            if tab == "compare" then ns.View.versus.Category(14922) else ns.Window.ShowTab("stats") end
+        elseif tab == "guild" then AW.Link(5362)
+        elseif tab == "stats" then AW.Stats()
+        else
+            AW.Key()
+            settle()
+            if tab == "category" then ns.View.mine.Go(4601)
+            elseif tab == "feats" then ns.View.mine.Category(81)
+            elseif tab == "search" then ns.View.mine.Typed("citadel") end
+        end
+        settle()
+        -- The fake game gives no size to a frame held by its corners: the client's sizes, then a repaint.
+        local f, V = ns.Window.frame, ns.Window.View()
+        local p, w, h = V.page, ns.Window.W, ns.Window.H - Win.HEADER - 1
+        p:SetSize(w, h)
+        p.cats.stack.scroll:SetSize(204, h - 22)
+        p.body:SetSize(w - ns.View.LEFT, h)
+        if p.first then p.first:SetSize(w - ns.View.LEFT - 32, h - 14) end
+        if p.list.view then p.list.view:SetSize(w - ns.View.LEFT - 32 - (p.detail and 312 or 0), h - 60) end
+        if p.detail then p.detail.stack.scroll:SetSize(282, h - 70) end
+        if V.first then V.first.days:SetSize(364, ns.Overview.DAYS_H) end
+        V.Render(true)
+        if tab == "category" then V.Go(4601) end
+        f:ClearAllPoints(); f:SetPoint("TOP", UIParent, "TOP", 0, -20)   -- the client keeps it on the screen
+        settle()
+        return f
     end },
     socialretail = { about = "retail: the social window [game tab number: 1 friends, 6 allies, 3 quick join, 2 requests, 5 recruit, 4 raid | rewards | older | card | join | link | filter]",
       game = "retail", world = "socialworld", before = function()

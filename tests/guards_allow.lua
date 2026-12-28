@@ -120,6 +120,9 @@ return {
         ["Character/StatText.lua"] = 4,
         ["Character/Stats.lua"] = 4,
         ["Character/Window.lua"] = 3,
+        ["BossTimeline.lua"] = 1,   -- a boss spell's tooltip: the spell is secret in the fight
+        ["BossWarnings.lua"] = 2,   -- the same tooltip, and a warned player's class color
+        ["CastTarget.lua"] = 2,   -- a cast target's name and class: secret reads the client may refuse
         ["CombatText/Feed.lua"] = 2,
         ["Core.lua"] = 18,
         ["Craft/Data.lua"] = 1,
@@ -196,7 +199,8 @@ return {
         ["DaylightUI_InfoPanel/ThreatMeter.lua"] = 8,
         ["DaylightUI_InfoPanel/XPBar.lua"] = 2,
         ["DaylightUI_Nameplates/Auras.lua"] = 11,
-        ["DaylightUI_Nameplates/Cast.lua"] = 4,
+        ["DaylightUI_Nameplates/Cast.lua"] = 1,
+        ["DaylightUI_Nameplates/Cues.lua"] = 2,   -- whether a spell is important and which plate is your focus: reads the client may refuse
         ["DaylightUI_Nameplates/Manager.lua"] = 16,
         ["DaylightUI_Nameplates/Plate.lua"] = 21,
         ["DaylightUI_Nameplates/Range.lua"] = 3,
@@ -242,7 +246,7 @@ return {
         ["DaylightUI_Tooltip/Tooltip.lua"] = 18,
         ["DaylightUI_UnitFrames/AuraLists.lua"] = 1,
         ["DaylightUI_UnitFrames/Auras.lua"] = 2,
-        ["DaylightUI_UnitFrames/GroupParts.lua"] = 4,
+        ["DaylightUI_UnitFrames/GroupParts.lua"] = 2,
         ["DaylightUI_UnitFrames/Indicators.lua"] = 2,
         ["ResourceKinds.lua"] = 1,
         ["DaylightUI_UnitFrames/Texts.lua"] = 1,

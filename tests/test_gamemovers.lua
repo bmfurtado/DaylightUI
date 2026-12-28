@@ -276,6 +276,16 @@ local function lootWorld(opts)
         box:SetSize(250, 120)
         box:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
         box.systemInfo = { isInDefaultPosition = true }
+        -- EditModeSystemTemplates.lua swaps these methods for its own, which write into
+        -- Edit Mode's tables. Only the plain ones are safe for an addon, out of combat.
+        for _, m in ipairs({ "SetPoint", "ClearAllPoints" }) do
+            local plain = box[m]
+            box[m .. "Base"] = function(...)
+                if InCombatLockdown() then error("blocked: " .. m .. " in combat") end
+                return plain(...)
+            end
+            box[m] = function() error("tainted Edit Mode: " .. m) end
+        end
         box:Hide()
         local bar = CreateFrame("Frame", "ExtraActionBarFrame", box)
         bar:SetSize(256, 128)
@@ -335,14 +345,92 @@ T.test("loot window: a reset puts the game's own spot back in the layout", funct
     T.eq(entry.anchorInfo.point, "LEFT"); T.eq(entry.anchorInfo.offsetX, 16, "the preset's spot")
 end)
 
-T.test("loot window: on another Edit Mode layout, nothing is written; chat says where to move it", function()
+T.test("loot window: on an Edit Mode layout of the player's own, a move goes into that layout", function()
     local DUI, layouts = lootWorld({ layoutName = "My Layout" })
+    -- A set-up character: no setup guide open to hold the reload question back.
+    DUI.InstallerUI.IsShown = function() return false end
+    DUI.Movers.Unlock()
+    DUI.Movers.Lock()
+    T.isnil(layouts.saves, "nothing moved: nothing written")
     DUI.Movers.Unlock()
     DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
     DUI.Movers.Get("game.LootFrame").onMoved("game.LootFrame")
     DUI.Movers.Lock()
-    T.isnil(layouts.saves, "the player's own layout is left alone")
+    T.eq(layouts.saves, 1, "written once")
+    T.eq(#layouts.list, 1, "no layout added"); T.eq(layouts.active, 2, "still on it")
     T.eq(layouts.list[1].layoutName, "My Layout")
+    local a = lootEntry(layouts).anchorInfo
+    T.eq(a.point, "CENTER"); T.eq(a.offsetX, -300); T.eq(a.offsetY, 120)
+    T.eq(lootEntry(layouts).isInDefaultPosition, false)
+    T.eq(ccEntry(layouts).isInDefaultPosition, true, "only the piece that was moved")
+    T.eq(stub.Asked(), "reload")
+    -- Reset: the piece Daylight UI placed goes back to the game's spot.
+    DUI.Movers.Unlock()
+    DUI.Movers.Reset("game.LootFrame")
+    DUI.Movers.Lock()
+    T.eq(lootEntry(layouts).isInDefaultPosition, true)
+end)
+
+T.test("loot window: a handle dragged before, that this layout never got, is written at the next lock", function()
+    local DUI, layouts = lootWorld({ layoutName = "My Layout" })
+    DUI.InstallerUI.IsShown = function() return false end
+    DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
+    DUI.Movers.Unlock()
+    DUI.Movers.Lock()
+    T.eq(layouts.saves, 1, "written without dragging it again")
+    T.eq(lootEntry(layouts).anchorInfo.offsetX, -300)
+    T.eq(ccEntry(layouts).isInDefaultPosition, true, "a piece with no saved spot stays")
+    T.eq(stub.Asked(), "reload")
+    DUI.Movers.Unlock()
+    DUI.Movers.Lock()
+    T.eq(layouts.saves, 1, "once is enough")
+end)
+
+T.test("loot window: a piece the player put somewhere in the game's Edit Mode isn't taken to an old handle spot", function()
+    local DUI, layouts = lootWorld({ layoutName = "My Layout", movedInEditMode = 400 })
+    DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
+    DUI.Movers.Unlock()
+    DUI.Movers.Lock()
+    T.isnil(layouts.saves)
+    T.eq(lootEntry(layouts).anchorInfo.offsetX, 400)
+end)
+
+for _, name in ipairs({ "My Layout", "DaylightUI - DPS/Tank" }) do
+    T.test("loot window: dragged, then a /reload with unlock mode still open, is written on the way out: " .. name, function()
+        local DUI, layouts = lootWorld({ layoutName = name })
+        DUI.Movers.Unlock()
+        DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
+        DUI.Movers.Get("game.LootFrame").onMoved("game.LootFrame")
+        stub.FireEvent("PLAYER_LOGOUT")
+        T.eq(layouts.saves, 1)
+        T.eq(lootEntry(layouts).anchorInfo.offsetX, -300)
+    end)
+end
+
+T.test("loot window: leaving the game with nothing dragged writes nothing", function()
+    local DUI, layouts = lootWorld({ layoutName = "My Layout" })
+    DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
+    stub.FireEvent("PLAYER_LOGOUT")
+    T.isnil(layouts.saves)
+end)
+
+T.test("loot window: a reset leaves a spot the player set in the game's Edit Mode on a layout of their own", function()
+    local DUI, layouts = lootWorld({ layoutName = "My Layout", movedInEditMode = 400 })
+    DUI.Movers.Unlock()
+    DUI.Movers.ResetAll()
+    DUI.Movers.Lock()
+    T.isnil(layouts.saves)
+    T.eq(lootEntry(layouts).anchorInfo.offsetX, 400)
+end)
+
+T.test("loot window: on one of the game's preset layouts there is nothing to write to, so chat says where to move it", function()
+    local DUI, layouts = lootWorld({ layoutName = "My Layout" })
+    layouts.active = 1
+    DUI.Movers.Unlock()
+    DUI.DB.Positions()["game.LootFrame"] = { -300, 120 }
+    DUI.Movers.Get("game.LootFrame").onMoved("game.LootFrame")
+    DUI.Movers.Lock()
+    T.isnil(layouts.saves)
     T.truthy(stub.ChatContains("Edit Mode"), "told to move it in the game's Edit Mode")
 end)
 
@@ -383,15 +471,20 @@ T.test("cc alert: a reset puts the game's own spot back", function()
     T.eq(ccEntry(layouts).anchorInfo.offsetX, 0, "the preset's spot")
 end)
 
-T.test("cc alert: on a layout of the player's own, chat names the alert, not the loot window", function()
+T.test("cc alert: moved in a layout of the player's own as a fight starts, it is written once the fight ends", function()
     local DUI, layouts = lootWorld({ layoutName = "My Layout" })
     DUI.Movers.Unlock()
     DUI.DB.Positions()["game.LossOfControlFrame"] = { 40, -200 }
     DUI.Movers.Get("game.LossOfControlFrame").onMoved("game.LossOfControlFrame")
+    stub.combat = true
     DUI.Movers.Lock()
-    T.isnil(layouts.saves)
-    T.truthy(stub.ChatContains("crowd control alert"))
-    T.falsy(stub.ChatContains("loot window"))
+    T.isnil(layouts.saves, "not in the fight")
+    stub.combat = false
+    stub.FireEvent("PLAYER_REGEN_ENABLED")
+    stub.RunTimers()
+    T.eq(layouts.saves, 1)
+    T.eq(ccEntry(layouts).anchorInfo.offsetY, -200)
+    T.eq(lootEntry(layouts).isInDefaultPosition, true)
 end)
 
 T.test("cc alert: moved with the loot window, one write and one reload question", function()
@@ -569,7 +662,7 @@ T.test("breath bar: locking writes its top edge into our layout and asks for a r
     T.eq(layouts.saves, saves)
 end)
 
-T.test("breath bar: a reset puts the game's own spot back; on a layout of the player's own it says where to move it", function()
+T.test("breath bar: a reset puts the game's own spot back; on a layout of the player's own a move is written too", function()
     local DUI, layouts = lootWorld()
     DUI.DB.Positions()["game.MirrorTimerContainer"] = { 60, 200 }
     DUI.Movers.Unlock()
@@ -586,8 +679,8 @@ T.test("breath bar: a reset puts the game's own spot back; on a layout of the pl
     DUI2.DB.Positions()["game.MirrorTimerContainer"] = { 60, 200 }
     DUI2.Movers.Get("game.MirrorTimerContainer").onMoved("game.MirrorTimerContainer")
     DUI2.Movers.Lock()
-    T.isnil(layouts2.saves, "the player's own layout is left alone")
-    T.truthy(stub.ChatContains("breath bar"))
+    T.eq(layouts2.saves, 1)
+    T.eq(timersEntry(layouts2).anchorInfo.point, "TOP"); T.eq(timersEntry(layouts2).anchorInfo.offsetX, 60)
 end)
 
 -- Controller mode: the game rolls in its own window, put on the left by the
@@ -808,6 +901,123 @@ T.test("extra action button: its handle writes the spot into our layout, and a r
     T.truthy(DUI.GameMovers.EditCurrent(layouts.list[1]), "up to date after the reset")
     DUI.Movers.Unlock(); DUI.Movers.Lock()
     T.eq(layouts.saves, saves, "nothing more to write")
+end)
+
+-- The fake game doesn't measure: a frame hung from the screen's middle or bottom edge
+-- tells its center from its own anchor.
+local function measured(f)
+    f.GetCenter = function(self)
+        local point, _, _, x, y = self:GetPoint(1)
+        local w, h = UIParent:GetWidth() / 2, UIParent:GetHeight() / 2
+        if point == "CENTER" then return w + (x or 0), h + (y or 0) end
+        if point == "BOTTOM" then return w + x, y + self:GetHeight() / 2 end
+    end
+end
+
+-- Where the button stands, as offsets from the middle of the screen.
+local function extraAt()
+    local cx, cy = ExtraAbilityContainer:GetCenter()
+    return math.floor(cx - UIParent:GetWidth() / 2 + 0.5), math.floor(cy - UIParent:GetHeight() / 2 + 0.5)
+end
+
+-- The button is up at Daylight UI's own spot beside the bars, as after a login.
+local function extraUp(opts)
+    opts = opts or {}
+    opts.game = "retail"
+    local DUI, layouts = lootWorld(opts)
+    local box = ExtraAbilityContainer
+    measured(box)
+    box.systemInfo.isInDefaultPosition = false
+    box:ClearAllPointsBase()
+    box:SetPointBase("BOTTOM", UIParent, "BOTTOM", 400, 200)
+    box:Show()
+    DUI.GameMovers.SetEditHome("ExtraAbilityContainer", function() return "BOTTOM", "BOTTOM", 400, 200 end)
+    return DUI, layouts
+end
+
+local function dragExtra(DUI, x, y, drop)
+    local h = DUI.Movers.Handle(EXTRA)
+    measured(h)
+    h:GetScript("OnMouseDown")(h, "LeftButton")
+    h:GetScript("OnDragStart")(h)
+    h:ClearAllPoints()
+    h:SetPoint("CENTER", UIParent, "CENTER", x, y)
+    h:GetScript("OnUpdate")(h, 0.02)
+    if drop then drop() end
+    h:GetScript("OnDragStop")(h)
+    stub.RunTimers()
+end
+
+T.test("extra action button: the button on screen moves with its handle, and a reset takes it back", function()
+    local DUI, layouts = extraUp()
+    DUI.DB.General().gridSnap, DUI.DB.General().magnet = false, false
+    local hx, hy = extraAt()
+    DUI.Movers.Unlock()
+    local x, y = extraAt()
+    T.eq(x, hx, "unlocking moves nothing"); T.eq(y, hy)
+    dragExtra(DUI, -300, 120, function()
+        local mx, my = extraAt()
+        T.eq(mx, -300, "along during the drag"); T.eq(my, 120)
+    end)
+    x, y = extraAt()
+    T.eq(x, -300, "and it stays where it was dropped"); T.eq(y, 120)
+    DUI.Movers.Reset(EXTRA)
+    x, y = extraAt()
+    T.eq(x, hx, "back beside the bars"); T.eq(y, hy)
+    local _, _, _, sx, sy = DUI.Movers.Handle(EXTRA):GetPoint(1)
+    T.near(sx, hx, 1, "with its handle"); T.near(sy, hy, 1)
+    dragExtra(DUI, -300, 120)
+    DUI.Movers.Lock()
+    stub.RunTimers()
+    T.near(extraEntry(layouts).anchorInfo.offsetX, -300, 1, "saved as before")
+    x, y = extraAt()
+    T.eq(x, -300); T.eq(y, 120)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: a spot from an earlier session resets on screen too", function()
+    local DUI = extraUp()
+    local hx, hy = extraAt()
+    DUI.Movers.Unlock()
+    dragExtra(DUI, -300, 120)
+    DUI.Movers.Lock()
+    stub.FireEvent("EDIT_MODE_LAYOUTS_UPDATED")
+    stub.RunTimers()
+    DUI.Movers.Unlock()
+    DUI.Movers.Reset(EXTRA)
+    local x, y = extraAt()
+    T.eq(x, hx); T.eq(y, hy)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: on a layout of the player's own a reset takes it back where it stood", function()
+    local DUI, layouts = extraUp({ layoutName = "Mine" })
+    local box = ExtraAbilityContainer
+    box:ClearAllPointsBase()
+    box:SetPointBase("CENTER", UIParent, "CENTER", 50, -90)
+    DUI.Movers.Unlock()
+    dragExtra(DUI, -300, 120)
+    DUI.Movers.Reset(EXTRA)
+    local x, y = extraAt()
+    T.eq(x, 50, "not the bars' spot: nothing was saved yet"); T.eq(y, -90)
+    DUI.Movers.Lock()
+    T.isnil(layouts.saves, "nothing written")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: a fight starting mid-drag drops it without touching the button in combat", function()
+    local DUI = extraUp()
+    DUI.Movers.Unlock()
+    dragExtra(DUI, -300, 120, function() stub.combat = true end)
+    DUI.Movers.Reset(EXTRA)
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+T.test("extra action button: resetting everything leaves a button nobody moved where it is", function()
+    local DUI = extraUp()
+    DUI.Movers.ResetAll()
+    T.eq((ExtraAbilityContainer:GetPoint(1)), "BOTTOM", "still on the game's own anchor")
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
 T.test("extra action button: nothing changes for a player who never moves it, at any Scale", function()

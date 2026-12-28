@@ -844,8 +844,9 @@ local function mix(out, a, b, t)
 end
 
 -- A tail walking back from head for long, round corners if it has to: top alpha
--- and cHead at the head, fading to nothing and cTail at its end.
-local function glowTrail(b, head, long, top, cTail, cHead)
+-- and cHead at the head, fading to low (nothing when left out) and cTail at its end.
+local function glowTrail(b, head, long, top, cTail, cHead, low)
+    low = low or 0
     local around = b.glowAround
     local left, at = long, head % around
     for _ = 1, 5 do
@@ -854,7 +855,7 @@ local function glowTrail(b, head, long, top, cTail, cHead)
         local piece = math.min(left, a)
         if piece > 0 then
             local f0, f1 = (left - piece) / long, left / long
-            glowPiece(b, s, a - piece, a, top * f0, top * f1, mix(mixA, cTail, cHead, f0), mix(mixB, cTail, cHead, f1))
+            glowPiece(b, s, a - piece, a, low + (top - low) * f0, low + (top - low) * f1, mix(mixA, cTail, cHead, f0), mix(mixB, cTail, cHead, f1))
         end
         left = left - piece
         at = at - piece - 0.001
@@ -935,7 +936,7 @@ end
 -- stroke, so they grow and shrink with it. At rest nothing reaches further than
 -- W.SIGNAL_REACH past the edge: the game's own spell alert is 1.4 times the button,
 -- a fifth of it past each side. Each is fn(b, at, fade, lo, hi, size, age), age =
--- seconds since it was lit; one that returns "still" has stopped moving, so its
+-- seconds since it was lit; one that returns "keep" drew nothing new and what it drew stays, "still" has stopped moving, so its
 -- clock stops and what it drew stays. With motion off each draws its resting state
 -- and stands still. Not in the shared glow style menus (main buttons, nameplates).
 W.SIGNAL_REACH = 0.2
@@ -1208,6 +1209,91 @@ function SIG.chase(b, _, fade, lo, hi, _, age)
     if still then return "still" end
 end
 
+-- New item: one light running round a slot's own ring. It turns from lo to hi
+-- toward its head and glows softly in lo, so the ring keeps its color. It runs on
+-- the ring itself (shape.inset and shape.thick) instead of outside the frame, and
+-- every one on screen is at the same spot, however long each has been lit.
+SIZES.orbit = { thick = 0.06, lap = 2.4, tail = 0.24, lead = 0.06, bloom = 0.6, blooms = 5, strength = 0.44, rate = 40, rest = 0.15, halo = 0.16 }
+
+-- A stretch of the light on a rounded corner, where the strips stop: small soft
+-- dots, close enough to read as one line, follow the curve instead.
+local function orbitCorner(b, from, to, top, low, lo, hi)
+    local T, round, L = b.glowThick, b.glowRound, b.glowLen
+    if not round then return end
+    local n = math.ceil((to - from) / T)
+    for k = 0, n do
+        local f = k / n
+        local d = (from + (to - from) * f) % b.glowAround
+        local side, along = glowSide(b, d)
+        local r = (round.tl or 0) + T
+        if r > T and (along < r or along > L[side] - r) then
+            glowDot(b, d, 3 * T, mix(mixC, lo, hi, f), low + (top - low) * f)
+        end
+    end
+end
+
+-- A bag full of new loot has one of these on every slot, all at the same spot, so
+-- the first of each color works a step out and the others copy its pieces.
+local orbitFirst = setmetatable({}, { __mode = "kv" })   -- lo color -> the host that drew this step
+
+local function orbitCopy(b, from)
+    local rel = b.glowFrame or b
+    for k = 1, from.glowShown[from.glowDots] or 0 do
+        local o, t = from.glowDots[k], glowTex(b, b.glowDots, true)
+        glowAnchor(t, o.gPoint, rel, o.gRelPoint, o.gX, o.gY)
+        glowSize(t, o.gW, o.gH)
+        glowTint(t, o.gR, o.gG, o.gB, 1)
+        glowAlpha(t, o.gAlpha)
+        t:Show()
+    end
+    for k = 1, from.glowShown[from.glowStrips] or 0 do
+        local o, t = from.glowStrips[k], glowTex(b, b.glowStrips)
+        glowAnchor(t, o.gPoint, rel, o.gRelPoint, o.gX, o.gY)
+        glowSize(t, o.gW, o.gH)
+        local c0, c1 = o.glowFrom, o.glowTo
+        if o.gOrient then glowGradient(t, o.gOrient, c0.r, c0.g, c0.b, c0.a, c1.r, c1.g, c1.b, c1.a) end
+        t:Show()
+    end
+end
+
+function SIG.orbit(b, _, fade, lo, hi)
+    local P, s = SIZES.orbit, b.glowShort
+    local T, inset = b.glowOnThick or s * P.thick, b.glowOnInset or 0
+    local r = b.glowRound and b.glowRound.tl or 0
+    local still = sigStill()
+    local step = still and 0 or math.floor(GetTime() * P.rate)
+    local same = b.orbitW == b.glowFW and b.orbitH == b.glowFH and b.orbitT == T and b.orbitInset == inset and b.orbitR == r
+    if not still and same and b.orbitStep == step and b.orbitFade == fade and b.orbitLo == lo then return "keep" end
+    b.orbitW, b.orbitH, b.orbitT, b.orbitInset, b.orbitR = b.glowFW, b.glowFH, T, inset, r
+    b.orbitStep, b.orbitFade, b.orbitLo = step, fade, lo
+    if not still then
+        local first = orbitFirst[lo]
+        if first and first ~= b and fade == 1 and first.orbitFade == 1 and first.orbitStep == step and first.glowLive
+            and first.orbitLo == lo and first.glowColors[2] == hi and first.orbitW == b.orbitW and first.orbitH == b.orbitH
+            and first.orbitT == T and first.orbitInset == inset and first.orbitR == r then
+            return orbitCopy(b, first)
+        end
+        orbitFirst[lo] = b
+    end
+    sigBand(b, -(inset + T / 2) / s, T / s)
+    if still then
+        sigOutline(b, P.rest * fade, hi, hi)
+        haloAll(b, P.halo * s, lo, 0.8 * fade)
+        return "still"
+    end
+    local around = b.glowAround
+    local head = (step / P.rate / P.lap % 1) * around
+    local tail, lead = P.tail * around, P.lead * around
+    for k = 0, P.blooms - 1 do
+        local f = k / P.blooms
+        glowDot(b, head - f * tail, P.bloom * s, lo, P.strength * (1 - f) * fade)
+    end
+    glowTrail(b, head, tail, fade, lo, hi)
+    glowTrail(b, head + lead, lead, 0, hi, hi, fade)
+    orbitCorner(b, head - tail, head, fade, 0, lo, hi)
+    orbitCorner(b, head, head + lead, 0, fade, hi, hi)
+end
+
 -- Missing: a dashed outline standing still, breathing slowly.
 SIZES.dash = { out = 0.10, thick = 0.07, dash = 0.18, gap = 0.14, low = 0.35, high = 0.90, beat = 1.6 }
 function SIG.dash(b, _, fade, lo, hi, _, age)
@@ -1289,6 +1375,7 @@ local function glowPlace(b)
         b.glowFW, b.glowFH, b.glowShort = w, h, math.min(w, h)
         local lo, hi = b.glowColors[1], b.glowColors[2]
         local done = signal(b, b.glowAt, b.glowFade, lo, hi, b.glowSize, b.glowAge or 0)
+        if done == "keep" then return end   -- nothing moved since the last frame
         glowHideRest(b)
         -- Standing still: the clock stops, what it drew stays, and the sizer
         -- redraws it if the frame changes size.
@@ -1434,7 +1521,7 @@ end
 -- They ease in when switched on and out when off; motion off keeps them away.
 -- A signal (style from W.SIGNALS) brings its own sizes and arrival instead:
 -- it starts at full strength (the caller fades its own frame), runs on square
--- corners (cut and round are left out), draws its resting state with motion
+-- corners (cut and round are left out, but for "orbit"), draws its resting state with motion
 -- off, and goes away at once when switched off.
 local function signalAround(host, on, shape)
     if not on then
@@ -1448,6 +1535,9 @@ local function signalAround(host, on, shape)
     host.glowFrame = frame
     host.glowCut, host.glowCutTL, host.glowCutTR, host.glowCutBL, host.glowRound = 0, 0, 0, 0, nil
     host.glowSize, host.glowScale = shape.size, nil
+    if fresh then host.orbitStep = nil end
+    host.glowOnInset, host.glowOnThick = shape.inset, shape.thick   -- only "orbit" runs on the frame's own ring
+    if style == "orbit" then host.glowRound = shape.round end
     if shape.lo then glowSetColors(host, shape.lo, shape.hi or shape.lo) else glowPaint(host) end
     if fresh then host.glowAge, host.glowAt = 0, 0 end
     -- A light's fade still running would keep writing the strength.
@@ -3181,6 +3271,7 @@ end
 -- a bad one, an empty day a faint stub. Heights glide as the numbers change.
 -- Hovering a column shows a tooltip filled by opts.tip(day).
 --   local d = W.DayBars(parent, h, { tip = function(day) ... end })
+-- opts.accent paints good days in the accent instead of gold, for days that aren't money.
 --   d.Set({ { day = "YYYY-MM-DD", net = 12345 }, ... })   -- oldest first
 W.DAY_GAP = 3
 W.DAY_UP = Style.INK.MONEY
@@ -3218,6 +3309,7 @@ function W.DayBars(parent, h, opts)
     local function paint(c, v)
         local pair = v >= 0 and W.DAY_UP or W.DAY_DOWN
         if v == 0 then DUI.Palette.Paint(c.fill, "SetVertexColor", W.DAY_EMPTY); return end
+        if v > 0 and opts.accent then Style.PaintAccent(c.fill, 1, "VERTICAL"); return end
         local lo, hi = DUI.Gradients.PairFrom(pair)
         local a, b = DUI.Gradients.PaintRGBOf(lo, hi)
         c.fill:SetVertexColor(1, 1, 1, 1)
@@ -4551,7 +4643,10 @@ end
 -- Up/Down move, Tab or Enter fill, Esc closes. Enter with nothing open runs
 -- the box's own handler, so set any OnEnterPressed/OnEscapePressed script
 -- BEFORE calling this. After a fill it asks again, so a search string can
--- continue to its next part. c:Close(), c:IsOpen().
+-- continue to its next part. A pick already typed in full has nothing to fill:
+-- it closes the list, and Enter runs the box's own handler too. The pick starts
+-- on the name typed in full if it's in the list, otherwise on the first.
+-- c:Close(), c:IsOpen().
 W.COMPLETE_MAX = 8
 function W.Complete(input, suggest)
     local c = CreateFrame("Frame", nil, UIParent)
@@ -4572,12 +4667,18 @@ function W.Complete(input, suggest)
         end
     end
 
+    -- True if it changed the text.
     local function fill(i)
         local s = c.list[i or c.pick]
-        if not s then return end
+        if not s then return false end
         local text = input:GetText() or ""
         local to = s.to or s.from
         local out = text:sub(1, s.from - 1) .. s.insert .. text:sub(to + 1)
+        -- Already typed in full: asking again would list the same name forever.
+        if out == text then
+            c:Close()
+            return false
+        end
         -- Stay open through the refill. Refresh redraws or closes it, so the list
         -- doesn't flicker while typing.
         filling = true
@@ -4585,6 +4686,7 @@ function W.Complete(input, suggest)
         filling = false
         if input.SetCursorPosition then input:SetCursorPosition(s.from - 1 + #s.insert) end
         c:Refresh(out)
+        return true
     end
 
     local function row(i)
@@ -4607,9 +4709,26 @@ function W.Complete(input, suggest)
         return r
     end
 
-    local function show(list, text)
-        c.list, c.pick = list, 1
-        for i = 1, math.min(#list, W.COMPLETE_MAX) do
+    -- Where the list has what's typed already in full, or nil. The same capitals win.
+    local function typedAt(list, text)
+        local any
+        for i, s in ipairs(list) do
+            local typed = text:sub(s.from, s.to or s.from)
+            if typed == s.insert then return i end
+            if not any and typed:lower() == s.insert:lower() then any = i end
+        end
+        return any
+    end
+
+    local function show(all, text)
+        local list, at = { unpack(all, 1, W.COMPLETE_MAX) }, typedAt(all, text)
+        -- Too far down to be listed: it takes the last row, so Enter can't fill in someone else.
+        if at and at > #list then
+            list[#list] = all[at]
+            at = #list
+        end
+        c.list, c.pick = list, at or 1
+        for i = 1, #list do
             local s, r = list[i], c.rows[i] or row(i)
             local label = s.label or s.insert or ""
             local typed = text:sub(s.from, s.to or s.from)
@@ -4623,9 +4742,8 @@ function W.Complete(input, suggest)
             r.note:SetText(s.note or "")
             r:Show()
         end
-        for i = math.min(#list, W.COMPLETE_MAX) + 1, #c.rows do c.rows[i]:Hide() end
-        c.list = { unpack(list, 1, W.COMPLETE_MAX) }
-        c:SetHeight(#c.list * MENU_ROW + 8)
+        for i = #list + 1, #c.rows do c.rows[i]:Hide() end
+        c:SetHeight(#list * MENU_ROW + 8)
         -- The list lives on UIParent, but the box may be in a scaled window.
         local w = tonumber(input:GetWidth()) or 0
         local is, cs = tonumber(input:GetEffectiveScale()), tonumber(c:GetEffectiveScale())
@@ -4683,7 +4801,8 @@ function W.Complete(input, suggest)
     input:HookScript("OnHide", function() c:Close() end)
     local enter, escape = input:GetScript("OnEnterPressed"), input:GetScript("OnEscapePressed")
     input:SetScript("OnEnterPressed", function(self, ...)
-        if isOpen then fill() elseif enter then enter(self, ...) end
+        if isOpen and fill() then return end
+        if enter then enter(self, ...) end
     end)
     input:SetScript("OnEscapePressed", function(self, ...)
         if isOpen then c:Close() elseif escape then escape(self, ...) end
@@ -6471,6 +6590,7 @@ end
 -- closes a card, and a module's on/off dot in the rail. Each reads the accent
 -- when it paints and repaints on a General change through one shared list.
 W.SLANT_TAB_H, W.SLANT_TAB_SLANT, W.SLANT_TAB_PAD, W.SLANT_TAB_GAP = 28, 8, 16, 2
+W.SLANT_TAB_PLAIN = {}
 W.SLANT_TAB_OFF_FILL, W.SLANT_TAB_OFF_TEXT = 0.6, 0.65   -- an off tab's fill and text opacity
 W.MORE_H, W.MORE_PAD, W.MORE_GAP = 30, 14, 8
 W.MORE_WASH = 0.04   -- the white wash under the mouse
@@ -6498,16 +6618,28 @@ do
     -- texture clipped to the angled ends (two masks, no shell). t.Pick(on,
     -- animate) fills it with the accent, t.SetOff(on) dims it and blocks clicks,
     -- t.FitWidth() sizes it to its words. The caller places it and sets OnClick.
-    function W.SlantTab(parent, text)
+    -- opts: height, slant, side ("left" or "right": only that end is slanted, for
+    -- the last and first tab of a row that fills its column), wash (an off tab is
+    -- this much white over the window instead of a card).
+    function W.SlantTab(parent, text, opts)
+        opts = opts or W.SLANT_TAB_PLAIN
+        local side, slant, wash = opts.side or "both", opts.slant or W.SLANT_TAB_SLANT, opts.wash
         local t = CreateFrame("Button", nil, parent)
-        t:SetSize(2 * W.SLANT_TAB_PAD, W.SLANT_TAB_H)
+        t:SetSize(2 * W.SLANT_TAB_PAD, opts.height or W.SLANT_TAB_H)
         t.bg = t:CreateTexture(nil, "BACKGROUND")
         t.bg:SetTexture(WHITE)
         t.bg:SetAllPoints(t)
         Style.Clip(t, t.bg, "outer")
-        Style.Slant(t, "both", W.SLANT_TAB_SLANT, nil, "left")
+        if wash then
+            t.wash = t:CreateTexture(nil, "BACKGROUND", nil, -1)
+            t.wash:SetTexture(WHITE)
+            t.wash:SetAllPoints(t)
+            Style.Clip(t, t.wash, "outer")
+        end
+        Style.Slant(t, side, slant, nil, side ~= "right" and "left" or nil)
         t.text = W.Font(t, W.BODY, SIZE.body, INK.LABEL, "CENTER")
-        t.text:SetPoint("CENTER", t, "CENTER", 0, 0)
+        -- A straight end leaves more room on its side: the words sit in the middle of what shows.
+        t.text:SetPoint("CENTER", t, "CENTER", side == "right" and -slant / 4 or side == "left" and slant / 4 or 0, 0)
         t.text:SetText(text or "")
         t.glow, t.lit = 0, 0   -- hover, then the accent fill, each 0 to 1
         t.glowKey, t.litKey = {}, {}
@@ -6519,7 +6651,10 @@ do
             end
             local glow, lit = t.glow, t.lit
             local base = mix(mixFill, C.card, C.control, glow)
-            if lit >= 1 then Style.PaintAccent(t.bg, 1)
+            if wash then
+                W.Tint(t.wash, WHITE_RGB, wash * (1 + glow))
+                Style.PaintAccent(t.bg, lit)
+            elseif lit >= 1 then Style.PaintAccent(t.bg, 1)
             elseif lit > 0 then
                 local lo, hi = Style.AccentPair()
                 if lo and t.bg.SetGradient and CreateColor then
@@ -6821,10 +6956,10 @@ end
 -- A ring that fills from the top, in the accent (points or honor on the way to the next
 -- reward): r.Set(0 to 1). Write its number on r.top, which lies over the ring. art: how big
 -- the band's picture is drawn, whose edges are empty; left out, the ring reaches the size.
--- The fill is
--- a cooldown too long to ever move, stopped at that part of the way round.
+-- The fill is a paused cooldown, as the game shows a percentage. Keep it short: one of
+-- months starts before the client's clock does, and draws nothing.
 W.RING = MEDIA .. "portrait-band.png"
-local RING_TIME, RING_ART = 1e7, 256 / 166
+local RING_TIME, RING_ART = 100, 256 / 166
 function W.Ring(parent, size, art)
     art = art or size * RING_ART
     local r = CreateFrame("Frame", nil, parent)
@@ -6855,6 +6990,7 @@ function W.Ring(parent, size, art)
         if v <= 0 then r.fill:Hide() return end
         local red, green, blue = Style.Accent()
         r.fill:SetSwipeColor(red, green, blue, 1)
+        r.fill:Pause()
         r.fill:SetCooldown(GetTime() - math.min(v, 0.999) * RING_TIME, RING_TIME)
         r.fill:Show()
     end

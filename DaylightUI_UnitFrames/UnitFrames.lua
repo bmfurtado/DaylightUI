@@ -1048,6 +1048,7 @@ function UF.OnEnter(self)
     GameTooltip_SetDefaultAnchor(GameTooltip, self)
     GameTooltip:SetUnit(unit)
     if ns.Happiness then ns.Happiness.AddTip(self) end
+    ns.TileInfo.AddTip(self)
     GameTooltip:Show()
 end
 
@@ -1177,6 +1178,7 @@ function UF.Build(f, spec)
         f.rezIcon = badges:CreateTexture(nil, "OVERLAY", nil, 3)
         f.rezIcon:SetTexture(DUI.MEDIA .. UF.REZ_FILE)
         f.rezIcon:Hide()
+        ns.TileInfo.Create(f, badges)
     end
     -- A tile has no portrait to hang the role icon from, so it gets its own
     -- badge in a free corner. A portrait frame's lives in the status set below,
@@ -2056,7 +2058,7 @@ function UF.Layout(f, cfg, text, keepSize)
         local was = f.power:IsShown()
         f.power:SetShown(showPower)
         f.separator:SetShown(showPower and where == "inside")
-        if f.unitToken ~= "player" then UF.WatchPower(f, showPower and true or false) end
+        if f.spec.unit ~= "player" then UF.WatchPower(f, showPower and true or false) end
         -- Power events skip a hidden bar, which catches up when it comes back.
         if showPower and not was and not f.test and type(f.unitToken) == "string" and UnitExists(f.unitToken) then
             UF.UpdatePower(f, true)
@@ -2287,6 +2289,7 @@ function UF.Layout(f, cfg, text, keepSize)
     f.threatGlow, f.threatRingGlow = cfg.threatGlow == true, cfg.threatRingGlow == true
     f.threatKept = nil   -- a new layout or setting: the threat look is drawn again
     UF.LayoutPrediction(f)
+    ns.TileInfo.Layout(f, cfg)
 
     f.percentText:ClearAllPoints()
     f.bigNumber = cfg.bigNumber == true
@@ -3308,8 +3311,9 @@ local function ringColors(f, mode)
         if f.test then
             lo, hi = Grad.Colors(f.test.portraitClass or "HOSTILE")
         else
-            sr, sg, sb = Grad.HiddenClassColor(f.unitToken)
-            if type(sr) == "nil" then lo, hi = Grad.Colors(Grad.KeyFor(f.unitToken)) end
+            local look = UF.LookUnit(f)
+            sr, sg, sb = Grad.HiddenClassColor(look)
+            if type(sr) == "nil" then lo, hi = Grad.Colors(Grad.KeyFor(look)) end
         end
     elseif mode == "accent" then
         local a, b = Style.AccentPair()
@@ -3914,6 +3918,10 @@ local function classOf(unit)
 end
 UF.ClassOf = classOf
 
+-- Whose look a frame wears: its unit's, but yours while it shows the vehicle you
+-- ride (Vehicle.lua).
+function UF.LookUnit(f) return f.riding and "player" or f.unitToken end
+
 function UF.UnitColor(unit)
     local isPlayer = UnitIsPlayer(unit)
     if isSecret(isPlayer) then
@@ -4049,13 +4057,24 @@ function UF.LayChainUp(f, list)
     end
 end
 
+-- The overshield lies over the health bar, whose end moves in while some max
+-- health is lost (TileInfo.lua).
+function UF.ShiftOvershield(f)
+    local o = f.overshield
+    if not o then return end
+    local by, x, y = f.overshieldReverse and 0 or ns.TileInfo.Shift(f), 0, 0
+    if f.health:GetOrientation() == "VERTICAL" then y = -by else x = UF.FillLean(f) and by or -by end
+    o:ClearAllPoints()
+    o:SetPoint("TOPLEFT", f.health, "TOPLEFT", x, y)
+    o:SetPoint("BOTTOMRIGHT", f.health, "BOTTOMRIGHT", x, y)
+end
+
 local function layoutPredictionVertical(f)
     local h = f.health:GetHeight()
     UF.LayChainUp(f, chainOf(f))
     local o = f.overshield
     if o then
-        o:ClearAllPoints()
-        o:SetAllPoints(f.health)
+        UF.ShiftOvershield(f)
         o:SetOrientation("VERTICAL")
         -- From the top down, or reversed from the bottom up.
         local fromTop = not f.overshieldReverse
@@ -4369,8 +4388,7 @@ function UF.LayoutPrediction(f)
     -- grows from.
     local o = f.overshield
     if o then
-        o:ClearAllPoints()
-        o:SetAllPoints(f.health)
+        UF.ShiftOvershield(f)
         local fromEnd = not f.overshieldReverse
         o:SetReverseFill(growLeft ~= fromEnd)
         local free = (growLeft == fromEnd) and "RIGHT" or "LEFT"
@@ -4592,7 +4610,7 @@ function UF.UpdatePrediction(f, max)
     if f.predictHeals then heals, others, whole = UF.Heals(f, u, calc) end
     if f.predictAbsorbs then absorbs, over = UF.Absorbs(f, u, calc) end
     if f.healAbsorbsOn then healAbsorbs = UF.HealAbsorbs(calc) end
-    if type(max) == "nil" then max = UnitHealthMax(u) end
+    if type(max) == "nil" then max = ns.TileInfo.Range(f, UnitHealthMax(u)) end
     UF.SetPrediction(f, max, heals, absorbs, others, healAbsorbs)
     local look = f.healLook
     if look and look.style then ns.HealLook.Feed(f, u, max, heals, others, whole, type(calc) ~= "nil") end
@@ -4786,7 +4804,9 @@ function UF.ApplyThreat(f, level, flag)
         end
         -- An elite's dragon keeps its color and its eyes catch fire (UF.PaintElite).
         f.threatNow = (c and ring) and c or nil
-        f.threatFlag = ring and flag or nil
+        -- The flag can be secret, so it's handed over without being tested.
+        f.threatFlag = nil
+        if ring then f.threatFlag = flag end
         UF.PaintElite(f)
         ns.Socket.Threat(f, f.threatNow, f.threatFlag)
     end
@@ -5314,7 +5334,7 @@ function UF.UpdateStatus(f, sample, animate)
         UF.UpdatePvPTimer(f)
         return
     end
-    local u = f.unitToken
+    local u = UF.LookUnit(f)
     local leader, resting, pvp, faction, fighting
     if sample then
         leader = sample.leader == true
@@ -5352,7 +5372,7 @@ function UF.UpdateStatus(f, sample, animate)
     local level
     -- An empty group slot has no unit yet, so no level.
     if sample then level = sample.level elseif u then level = UnitLevel(u) end
-    local show = f.showLevel and type(level) ~= "nil"
+    local show = f.showLevel and not f.riding and type(level) ~= "nil"
     st.icons.level:SetShown(show)
     local skull = show and not isSecret(level) and level < 1
     st.skull:SetShown(skull)
@@ -5444,7 +5464,7 @@ function UF.UpdateLeader(f, sample, animate)
     if sample then
         leader = sample.leader == true
     elseif f.unitToken then
-        leader = plainFlag(UnitIsGroupLeader, f.unitToken)
+        leader = plainFlag(UnitIsGroupLeader, UF.LookUnit(f))
     end
     local hide = f.hideLeaderFight and UF.fighting
     if not f.leaderSpot then
@@ -5650,7 +5670,7 @@ function UF.UpdateRole(f, sample)
     if sample then
         role = sample.role
     else
-        role = plain(UnitGroupRolesAssigned, f.unitToken)
+        role = plain(UnitGroupRolesAssigned, UF.LookUnit(f))
     end
     local hidden = (f.roleHideDamage and role == "DAMAGER") or (f.roleHideFight and UF.fighting)
     local c = f.showRole ~= false and not hidden and type(role) == "string" and UF.ROLE_COORDS[role]
@@ -6001,7 +6021,7 @@ function UF.UpdateHealth(f, instant, hit)
     local u = f.unitToken
     -- A new unit (a swap): the previous one's death fade must not carry over.
     if instant and f.moments then ns.Moments.Still(f) end
-    local max = UnitHealthMax(u)
+    local max = ns.TileInfo.Range(f, UnitHealthMax(u))
     Style.SetBarRange(f.health, 0, max)
     UF.GhostRange(f.health, max)
     local state, lifeless = UF.UnitState(u)
@@ -6173,7 +6193,7 @@ function UF.UpdatePower(f, instant)
     if f.powerText:IsShown() then UF.WritePower(f.powerText, f.powerFormat, u, f.hideFullPower, f.powerPercentSign) end
     if f.altMana then
         -- The druid form bars' mana bar takes its place while it shows.
-        UF.UpdateAltMana(f.altMana, f.druidMana and not (ns.DruidBars and ns.DruidBars.ShowsMana()), token, instant)
+        UF.UpdateAltMana(f.altMana, f.druidMana and not f.riding and not (ns.DruidBars and ns.DruidBars.ShowsMana()), token, instant)
     end
 end
 
@@ -6321,7 +6341,8 @@ end
 
 function UF.UpdateCost(f, spellID)
     if not f.cost then return end
-    if not f.costPreview then f.cost:Hide(); return end
+    -- A vehicle's power isn't what your spells cost.
+    if not f.costPreview or f.riding then f.cost:Hide(); return end
     local cost = UF.SpellCost(spellID, (UnitPowerType("player")))
     if type(cost) == "nil" then f.cost:Hide(); return end
     f.cost:SetMinMaxValues(0, UnitPowerMax("player"))
@@ -6342,7 +6363,7 @@ function UF.UpdateIdentity(f)
     if f.health then DUI.BarFx.SetUnit(f.health, u) end
     if f.spec and f.spec.group then f.flagSig = UF.FlagSig(u) end
     identityUnit, identityToken = type(u) == "string" and u or nil, nil
-    local r, g, b = UF.UnitColor(u)
+    local r, g, b = UF.UnitColor(UF.LookUnit(f))
     -- A party pet in its owner's class color (PartyPets.lua).
     if f.ownerClass then r, g, b = Style.ClassColor(f.ownerClass) end
     if f.state then r, g, b = UF.StateColor(f.state) end
@@ -6353,7 +6374,7 @@ function UF.UpdateIdentity(f)
     UF.PaintName(f, r, g, b)
     -- A group button reads its group's switch (your own button included).
     local element = f.spec and (f.spec.group or f.spec.names) or nil
-    UF.ApplyCrest(f, UnitClassification(u))
+    UF.ApplyCrest(f, UnitClassification(UF.LookUnit(f)))
     local name = UF.WriteName(f, DUI.UnitName(u, element))
     if f.nameCapped ~= f.nameSecret and not f.tab and f.tileName then
         -- A small frame's name (target of target, pet, tiles) placed at a spot.
@@ -6370,6 +6391,7 @@ end
 -- or its reaction changed. Other frames always repaint (a mob being tagged).
 function UF.FlagsChanged(f)
     if f.spec and f.spec.group then
+        if f.phaseOn then ns.TileInfo.UpdatePhase(f) end   -- war mode is a flag
         local sig = UF.FlagSig(f.unitToken)
         if type(sig) == "number" and sig == f.flagSig then return end
     end
@@ -6383,8 +6405,9 @@ end
 -- battleground): its secret class id, else nil (also for samples and dead or
 -- offline units).
 local function hiddenClassID(f)
-    if f.state or f.test or classOf(f.unitToken) then return nil end
-    return DUI.Gradients.HiddenClassID(f.unitToken)
+    local look = UF.LookUnit(f)
+    if f.state or f.test or classOf(look) then return nil end
+    return DUI.Gradients.HiddenClassID(look)
 end
 
 -- That player's class color as secret numbers, for text. Otherwise nil.
@@ -6467,7 +6490,7 @@ function UF.UpdateMarker(f, arrive)
     if not f.marker then return end
     -- A raid tile can be waiting for its unit.
     if type(f.unitToken) ~= "string" then f.marker:Hide() return end
-    local i = GetRaidTargetIndex(f.unitToken)
+    local i = GetRaidTargetIndex(UF.LookUnit(f))
     local shown = false
     if f.showMarker then
         if isSecret(i) then
@@ -6696,14 +6719,16 @@ local function setFaded(f, m)
         u = nil
         if f == owner.freePower and not owner.test and paintEnds(f, owner, m) then return end
     end
-    if not owner.test and not owner.group and type(u) == "string" and (ns.FADE_FULL_HEALTH[u] or ns.FADE_FULL_MANA[u]) then
-        local paths = fullPaths[u]
+    -- Whose fade settings: in a vehicle the frames show someone else's unit.
+    local key = ns.Vehicle.FrameOf(u)
+    if not owner.test and not owner.group and type(u) == "string" and (ns.FADE_FULL_HEALTH[key] or ns.FADE_FULL_MANA[key]) then
+        local paths = fullPaths[key]
         if not paths then
-            paths = { u .. ".fade.fullHealth", u .. ".fade", u .. ".fade.fullMana" }
-            fullPaths[u] = paths
+            paths = { key .. ".fade.fullHealth", key .. ".fade", key .. ".fade.fullMana" }
+            fullPaths[key] = paths
         end
-        local health = ns.FADE_FULL_HEALTH[u] and DUI:Get("UnitFrames", paths[1]) == true
-        local mana = ns.FADE_FULL_MANA[u] and DUI:Get("UnitFrames", paths[3]) == true and UF.ShowsMana(u)
+        local health = ns.FADE_FULL_HEALTH[key] and DUI:Get("UnitFrames", paths[1]) == true
+        local mana = ns.FADE_FULL_MANA[key] and DUI:Get("UnitFrames", paths[3]) == true and UF.ShowsMana(u)
         if health or mana then
             local hi = DUI.Fade.Opacity("UnitFrames", paths[2])
             if m < hi then
@@ -6891,19 +6916,27 @@ function paintAlpha(f)
     -- A piece reads its frame's range answer.
     local o = f.fadeOf or f
     local r = o.rangeRead
+    -- Another phase fades a tile too (TileInfo.lua). Out of range as well, the lower
+    -- of the two counts, not both.
+    local apart = o.phaseDim
     -- A secret answer can't tell when it dims, so it's on for as long as it's asked.
     if not f.fadeOf then DUI.Fade.Whole(f, "range", r == "read" and f.rangeFade == true and not f.test) end
     if r == "none" or not o.rangeFade or o.test then
-        setFaded(f, m)
+        setFaded(f, m * (apart or 1))
         return
     end
     if r == "unchecked" then
+        m = m * (apart or 1)
         f:SetAlpha(m)
         f.paintHow, f.paintA = "plain", m
         secretAlpha(f, nil, false)
         return
     end
     local inRange, dim = o.rangeIn, o.rangeAlpha
+    if apart then
+        dim = math.min(1, dim / apart)
+        m = m * apart
+    end
     if isSecret(inRange) then
         if f.SetAlphaFromBoolean then
             f:SetAlphaFromBoolean(inRange, m, m * dim)
@@ -6934,14 +6967,15 @@ function UF.SamplePrediction(f, s)
     local heals = f.predictHeals and (s.heals or 0) or 0
     local mine = heals
     if f.splitHeals then mine = heals / 2 end
-    UF.SetPrediction(f, 100, mine, f.predictAbsorbs and (s.absorbs or 0) or 0, heals - mine, s.healAbsorbs or 0)
+    local max = ns.TileInfo.Range(f, 100)
+    UF.SetPrediction(f, max, mine, f.predictAbsorbs and (s.absorbs or 0) or 0, heals - mine, s.healAbsorbs or 0)
     local look = f.healLook
-    if look and look.style then ns.HealLook.Sample(f, 100 - (s.health or 100), mine, heals) end
+    if look and look.style then ns.HealLook.Sample(f, 100 - (s.health or 100), mine, heals, max) end
     local o = f.overshield
     if not o then return end
     local over = f.predictAbsorbs and f.overshieldOn ~= false and type(s.overshield) == "number"
     if over then
-        o:SetMinMaxValues(0, 100)
+        o:SetMinMaxValues(0, max)
         o:SetValue(s.overshield)
     end
     o:SetAlpha(over and 1 or 0)
@@ -6958,9 +6992,10 @@ function UF.ShowSample(f)
     UF.PaintHealth(f, r, g, b, s.health)
     UF.ApplyHiddenClass(f)
     UF.PaintUnitGlow(f)
-    Style.SetBarRange(f.health, 0, 100)
+    ns.TileInfo.UpdateLost(f, true)
+    Style.SetBarRange(f.health, 0, ns.TileInfo.Range(f, 100))
     Style.SetBarValue(f.health, s.health, true)
-    UF.GhostSample(f.health, 100, s.health)
+    UF.GhostSample(f.health, ns.TileInfo.Range(f, 100), s.health)
     UF.SamplePrediction(f, s)
     UF.UpdateDots(f)
     if f.power then
@@ -6993,9 +7028,11 @@ function UF.ShowSample(f)
     UF.UpdateReady(f, s)
     UF.UpdateSummon(f, s)
     UF.UpdateRez(f, s)
+    ns.TileInfo.UpdatePhase(f, true)
     UF.UpdateRole(f, s)
     ns.Texts.ShowSample(f, s)
-    f:SetAlpha(1)
+    -- The page's one tile shows every piece at once, so it stays clear.
+    f:SetAlpha(not f.fullSample and f.phaseDim or 1)
     UF.Painted(f)
 end
 
@@ -7007,6 +7044,7 @@ function UF.UpdateAll(f, instant)
     end
     if not UnitExists(f.unitToken) then return end
     UF.UpdateIdentity(f)
+    ns.TileInfo.UpdateLost(f, instant)
     UF.UpdateHealth(f, instant)
     UF.UpdatePower(f, instant)
     UF.UpdateMarker(f)
@@ -7023,6 +7061,7 @@ function UF.UpdateAll(f, instant)
     UF.UpdateReady(f)
     UF.UpdateSummon(f)
     UF.UpdateRez(f)
+    ns.TileInfo.UpdatePhase(f, instant)
     UF.UpdateRole(f)
 end
 
@@ -7059,6 +7098,7 @@ function UF.RegisterUnitEvents(f)
     f:UnregisterAllEvents()
     if type(f.unitToken) ~= "string" then return end
     for event in pairs(UNIT_EVENTS) do DUI.SafeCall(f.RegisterUnitEvent, f, event, f.unitToken) end
+    ns.TileInfo.Register(f)
 end
 
 -- On this client power doesn't wait for a tick to move. The game's own frames
@@ -7196,7 +7236,7 @@ function UF.Wire(f)
     UF.RegisterUnitEvents(f)
     f:SetScript("OnEvent", function(self, event)
         if self.test then return end
-        local fn = UNIT_EVENTS[event]
+        local fn = UNIT_EVENTS[event] or ns.TileInfo.EVENTS[event]
         if fn then fn(self) end
         local wake = WAKES[event]
         if wake then
@@ -7242,6 +7282,32 @@ function UF.EnablePolling(f, interval)
         end
         n = n + 1
     end)
+end
+
+-- A party member the game plays (a delve companion, a follower dungeon's). Their
+-- tile can't count on unit events, so it's read on the range ticker, the way the
+-- game's own party frame reads health every frame. One made anew keeps the same
+-- unit token without a roster change, so who it is gets checked too.
+function UF.ReadCompanion(f)
+    local u = f.unitToken
+    if f.test or type(u) ~= "string" or not UnitExists(u) then return end
+    if not flag(UnitInPartyIsAI, u) then return end
+    local who = ns.WhoOn(u)
+    if who and who ~= f.rosterWho then
+        f.rosterWho = who
+        UF.RedrawTile(f)
+        return
+    end
+    UF.UpdateHealth(f)
+    UF.UpdatePower(f)
+    UF.UpdateThreat(f)
+    f.companionReads = (f.companionReads or 0) % UF.POLL_FULL + 1
+    if f.companionReads == 1 then
+        ns.TileInfo.UpdateLost(f)
+        UF.UpdateIdentity(f)
+        UF.UpdateStatus(f)
+        UF.UpdateRole(f)
+    end
 end
 
 -- What plugins get from a unit frame or group tile (DaylightUI.API's Paint,

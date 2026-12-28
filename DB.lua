@@ -309,7 +309,7 @@ end
 
 -- Parts of an old shared entry that belong to one character (bags, bank,
 -- gold, mail name, mailbox ledger) rather than settings both can start from.
-DB.OWN_KEYS = { inventory = true, money = true, mailName = true, ledger = true, class = true }
+DB.OWN_KEYS = { inventory = true, money = true, mailName = true, ledger = true, class = true, closeAchievements = true }
 
 -- Which profile a character is on.
 DB.PICK_KEYS = { profile = true, specProfiles = true, padProfile = true }
@@ -582,7 +582,7 @@ end
 -- (Options.ApplyGlobalStyle). Add new ones here. Meter windows the player
 -- makes are handled by the meters themselves.
 DB.WINDOW_SCOPES = { "Bags", "Character", "NPC", "Book", "Inspect", "Professions", "GroupFinder",
-                     "Mailbox", "Social", "Guild", "Legacy", "Skins", "AuctionHouse" }
+                     "Mailbox", "Social", "Guild", "Legacy", "Achievements", "Skins", "AuctionHouse" }
 DB.LOOKS = { { "Chat", "frameStyle" }, { "InfoPanel", "frameStyle" }, { "InfoPanel", "map.frameStyle" },
              { "InfoPanel", "databar.frameStyle" }, { "InfoPanel", "meter.frameStyle" }, { "InfoPanel", "threat.frameStyle" },
              { "Quests", "frameStyle" }, { "Tooltip", "frameStyle" }, { "Buffs", "settings.frameStyle" },

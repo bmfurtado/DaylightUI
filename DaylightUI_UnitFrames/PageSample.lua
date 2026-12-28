@@ -198,12 +198,16 @@ PageSample.GROUP_PARTS = {
       size = { s = "%s.auras.cc.size" } },
     { label = "Buffs", at = groupSet("buffs"), keys = groupKeys("buffs"), move = groupMove("buffs"),
       size = { s = "%s.auras.buffs.size" } },
+    { label = "Big defensives", at = groupSet("defensives"), keys = groupKeys("defensives"), move = groupMove("defensives"),
+      size = { s = "%s.auras.defensives.size" } },
     { label = "Dispel icon", at = at("sampleDispel"), keys = { "%s.showDispel", "%s.dispelSize", "%s.dispelPos" },
       move = { spot = "%s.dispelPos", x = "%s.dispelX", y = "%s.dispelY" }, size = { s = "%s.dispelSize" } },
     { label = "Ready check", at = at("readyIcon"), keys = { "%s.showReady", "%s.readyPos", "%s.readySize" },
       move = { spot = "%s.readyPos", x = "%s.readyX", y = "%s.readyY" }, size = { s = "%s.readySize" } },
     { label = "Summon", at = at("summonIcon"), keys = { "%s.showSummon", "%s.summonPos", "%s.summonSize" },
       move = { spot = "%s.summonPos", x = "%s.summonX", y = "%s.summonY" }, size = { s = "%s.summonSize" } },
+    { label = "Other phase", at = at("phaseIcon"), keys = { "%s.showPhase", "%s.phasePos", "%s.phaseSize" },
+      move = { spot = "%s.phasePos", x = "%s.phaseX", y = "%s.phaseY" }, size = { s = "%s.phaseSize" } },
     { label = "Rez", at = at("rezIcon"), keys = { "%s.showRez", "%s.rezPos", "%s.rezSize" },
       move = { spot = "%s.rezPos", x = "%s.rezX", y = "%s.rezY" }, size = { s = "%s.rezSize" } },
 }
@@ -878,14 +882,14 @@ end
 local CAST_UNITS = { party = "party1", boss = "boss1", arena = "arena1" }
 -- The bar's own settings a click on it can open, by field.
 PageSample.CAST_FIELDS = { "at", "x", "y", "width", "height", "showIcon", "slant", "slantLeft", "slantUnder", "slantUnderLeft", "ownAngle", "lean", "reverseFill",
-                           "strata", "spell.size", "time.size", "spell.show", "time.show", "media.bar", "media.font" }
+                           "strata", "spell.size", "time.size", "spell.show", "time.show", "target.show", "target.size", "target.color", "media.bar", "media.font" }
 
 -- The layout CB.Layout wants for a bar standing on its own at its own size.
 local function castLayout(kind, c)
     local party = kind == "party"
     return { enabled = true, at = "free", x = 0, y = 0, width = c.width, height = c.height,
              showIcon = party and true or c.showIcon, slant = c.slant, slantLeft = c.slantLeft, slantUnder = c.slantUnder, slantUnderLeft = c.slantUnderLeft, ownAngle = c.ownAngle, lean = c.lean,
-             reverseFill = c.reverseFill, fitFrame = false, spell = c.spell, time = c.time, shell = c.shell }
+             reverseFill = c.reverseFill, fitFrame = false, spell = c.spell, time = c.time, target = c.target, shell = c.shell }
 end
 
 -- CB.Layout for a preview bar: it reads h.preview and leaves the real frames alone.
@@ -990,7 +994,7 @@ local function castOnFrame(s, f, d, kind)
     local shown, up, down, out
     up, down, out = 0, 0, 0
     if spot == "inside" and bars.inside then
-        layoutBar(bars.inside, { enabled = true, spell = c.spell, time = c.time, insideTextSize = c.insideTextSize,
+        layoutBar(bars.inside, { enabled = true, spell = c.spell, time = c.time, target = c.target, insideTextSize = c.insideTextSize,
                                  insideTextX = c.insideTextX, insideTextY = c.insideTextY }, d[kind])
         shown = bars.inside
     else
@@ -1006,7 +1010,7 @@ local function castOnFrame(s, f, d, kind)
         layoutBar(bars.near, { enabled = true, at = lay, x = x, y = y, drop = 0, width = c.width,
                                fitFrame = hung or c.fitFrame, height = c.height, showIcon = c.showIcon,
                                slant = slides or c.slant, slantLeft = c.slantLeft, slantUnder = not slides and c.slantUnder, slantUnderLeft = not slides and c.slantUnderLeft, ownAngle = c.ownAngle, lean = c.lean,
-                               spell = c.spell, time = c.time, reverseFill = c.reverseFill, strata = c.strata,
+                               spell = c.spell, time = c.time, target = c.target, reverseFill = c.reverseFill, strata = c.strata,
                                shell = c.shell })
         shown = bars.near
         local hh, gap = bars.near:GetHeight(), ns.CastBar.AT_GAP

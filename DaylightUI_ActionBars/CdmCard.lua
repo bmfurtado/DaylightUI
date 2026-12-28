@@ -110,7 +110,10 @@ function Card.Fallback(key, set, id)
     if key == "lowColor" then local c = DUI.Style.INK.BAD; return { c[1], c[2], c[3] } end
     if key == "cdColor" then local c = Skin.LookFor("cdm").cooldownTextColor; return { c[1], c[2], c[3] } end
     if key == "countColor" then local c = Skin.COUNT_COLOR; return { c[1], c[2], c[3] } end
-    if key == "keyShown" then return ns.Settings().cdmKeybinds == true end
+    if key == "keyShown" then
+        local Own = ns.CdmOwn
+        return ns.Settings().cdmKeybinds == true and (Own.ProcKeys() or id == nil or Own.Uses(id) == nil)
+    end
     if key == "keySize" then return Skin.LookFor("cdm").keybindSize end
     if key == "keySpot" then return "tr" end
     -- Bar text: unset uses the group's text size, in white (CD.BarText).
@@ -274,6 +277,8 @@ end
 
 local function isIcon(_, _, p) return p.shape ~= "bar" end
 local function isBar(_, _, p) return p.shape == "bar" end
+-- A proc with a spell that uses it up (CdmOwn.Uses).
+local function isProc(_, id) return ns.CdmOwn ~= nil and ns.CdmOwn.Uses(id) ~= nil end
 local function hooked(_, _, p) return p.parent ~= nil end
 -- A shield spell shown as a bar (Power Word: Shield...) can fill by the shield left.
 local function isShield(_, id, p) return p.shape == "bar" and ns.CdmBars ~= nil and ns.CdmBars.IsShield(id) end
@@ -386,12 +391,17 @@ local function canTrack(_, id)
     local C, Own = ns.CdmCustom, ns.CdmOwn
     return C ~= nil and C.CanTrack(id) == true and not (Own and C.Totem(Own.SpellOf(id)))
 end
+-- Shown just while its proc is up, so it has no ready or on cooldown look to pick.
+local function procOnly(_, _, p) return ns.CdmEffects.ProcOnly(p) end
+local function hasStates(...) return isCooldown(...) and not procOnly(...) end
 local OWN_TRACK = { type = "dropdown", key = "cdm.card.ownTrack", label = "What it shows",
-    values = { both = "Both", cooldown = "Cooldown", aura = "Buff only" }, order = { "both", "cooldown", "aura" },
-    desc = "Both keeps it in its spot: the buff's time while it's up, then the cooldown. Buff only shows it just while the buff is up.",
+    values = { both = "Both", cooldown = "Cooldown", aura = "Buff only", proc = "Proc only" }, order = { "both", "cooldown", "aura", "proc" },
+    desc = "Both keeps it in its spot: the buff's time while it's up, then the cooldown. Buff only shows it just while the buff is up. Proc only shows it just while the game lights the spell up for a proc.",
     get = function()
         local set, id = picked()
-        return id and ns.CdmCustom.Track(id, set) or nil
+        if not id then return nil end
+        local t = ns.CdmCustom.Track(id, set)
+        return t == "cooldown" and procOnly(set, id, set.pieces[id]) and "proc" or t
     end,
     set = function(v)
         local set, id = picked()
@@ -406,6 +416,7 @@ local function track(item)
     item.get = function()
         local _, id, p = picked()
         if not id then return nil end
+        if procOnly(nil, id, p) then return "proc" end
         local t = ns.CdmOwn.Track(id, p)
         if t then return t end
         local e = ns.CdmOwn.Entry(id)
@@ -422,6 +433,14 @@ local function track(item)
         if Data.SetSpellValue(set, id, "track", v) then changed() end
     end
     return item
+end
+-- A tracked buff is never lit up as a spell, so Proc only isn't one of its picks.
+local function trackChoices()
+    local _, id = picked()
+    local e = id and ns.CdmOwn.Entry(id)
+    local values, order = { both = "Both", cooldown = "Cooldown", buff = "Buff only" }, { "both", "cooldown", "buff" }
+    if e and not e.aura then values.proc = "Proc only"; order[4] = "proc" end
+    return values, order
 end
 -- A totem with no buff: its time while it stands, or the game's own icon.
 local TOTEM_TRACK = track({ type = "dropdown", label = "What it shows",
@@ -658,7 +677,10 @@ end
 -- (a few lines of quiet text).
 Card.ROWS = {
     look = {
-        { head = L["Icon"], show = isIcon },
+        { head = L["Icon"], show = function(...) return isIcon(...) or isProc(...) end },
+        { show = isProc, item = spell("useIcon", { type = "toggle", label = "Show the spell to press",
+            desc = DUI.ForGame("The icon of the spell that uses this proc, like Pyroblast's for Hot Streak, instead of the proc's own.",
+                "The icon of the spell that uses this proc, like Howling Blast's for Rime, instead of the proc's own.") }) },
         { show = isIcon, item = look("size", { type = "slider", label = "Size", min = 16, max = 64, step = 1, unit = "px",
             desc = "This icon's own size. Whole group sizes every icon in the group." }) },
         { show = isShieldIcon, item = spell("shieldAmount", { type = "toggle", label = "Show shield amount",
@@ -808,23 +830,24 @@ Card.ROWS = {
     },
     show = {
         { show = gameSpell, item = track({ type = "dropdown", label = "What it shows",
-            values = { both = "Both", cooldown = "Cooldown", buff = "Buff only" },
-            order = { "both", "cooldown", "buff" },
-            desc = "Both keeps it in its spot: the buff's time while it's up, then the cooldown. Buff only shows it just while the buff is up." }) },
+            values = { both = "Both", cooldown = "Cooldown", buff = "Buff only", proc = "Proc only" },
+            order = { "both", "cooldown", "buff", "proc" },
+            choices = trackChoices,
+            desc = "Both keeps it in its spot: the buff's time while it's up, then the cooldown. Buff only shows it just while the buff is up. Proc only shows it just while the game lights the spell up for a proc." }) },
         { show = totemSpell, item = TOTEM_TRACK },
         { show = buffTotem, item = BUFF_TOTEM_TRACK },
         { show = canTrack, item = OWN_TRACK },
-        { head = L["When ready"], show = isCooldown },
-        { show = isCooldown, item = spell("onReady", { type = "dropdown", label = "Visibility",
+        { head = L["When ready"], show = hasStates },
+        { show = hasStates, item = spell("onReady", { type = "dropdown", label = "Visibility",
             values = { show = "Show", fade = "Fade", hide = "Hide" }, order = { "show", "fade", "hide" },
             desc = "Hide shows the spell only while it's on cooldown. It keeps its gap: the other spells don't move." }) },
-        { show = isCooldown, item = spell("readyGlow", { type = "toggle", label = "Glow",
+        { show = hasStates, item = spell("readyGlow", { type = "toggle", label = "Glow",
             desc = "Glows while the spell is off cooldown." }) },
-        glowColorRows("readyGlow", "Glow color", function(...) return isCooldown(...) and opt("readyGlow") == true end),
-        { show = isCooldown, item = soundRow("readySound", "Sound",
+        glowColorRows("readyGlow", "Glow color", function(...) return hasStates(...) and opt("readyGlow") == true end),
+        { show = hasStates, item = soundRow("readySound", "Sound",
             "Plays once as the spell comes off cooldown, never on the global cooldown.") },
         { head = L["On cooldown"], show = isCooldown },
-        { show = isCooldown, item = spell("onCd", { type = "dropdown", label = "Visibility",
+        { show = hasStates, item = spell("onCd", { type = "dropdown", label = "Visibility",
             values = { show = "Show", fade = "Fade", hide = "Hide" }, order = { "show", "fade", "hide" },
             desc = "Hide keeps its gap: the other spells don't move." }) },
         { show = function(set, id, p)
@@ -1485,6 +1508,7 @@ function Card.Draw()
     local kind = t and KIND[t]
     if t == "both" and buffTotem(nil, id) then kind = L["Totem and buff"] end
     if ns.CdmCustom and ns.CdmCustom.Element(id) then kind = L["Totem"] end
+    if t ~= "buff" and procOnly(nil, id, p) then kind = L["Proc only"] end
     f.kind:SetText(kind or known and known.aura and L["Buff or debuff"] or L["Cooldown"])
     f.asIcon.SetOn(p.shape ~= "bar")
     f.asBar.SetOn(p.shape == "bar")

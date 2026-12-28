@@ -186,6 +186,7 @@ end
 local TEXT_DEFAULTS = {
     spell = { show = true, pos = "left", color = { 1, 1, 1 } },
     time = { show = true, pos = "right", format = "left", color = { 1, 1, 1 } },
+    target = { show = false, pos = "right", color = "class" },
 }
 function textOpt(t, key, kind)
     local v
@@ -219,12 +220,12 @@ local function placeTime(h, split)
             h.timeFrac:SetPoint("RIGHT", h.bar, "RIGHT", at.x, at.y)
             h.time:SetPoint("RIGHT", h.timeFrac, "LEFT", pad, 0)
         else
-            h.time:SetPoint("RIGHT", at.from or h.bar, at.fromPoint or at.point, at.x, at.y)
+            h.time:SetPoint("RIGHT", h.bar, at.point, at.x, at.y)
             h.timeFrac:SetPoint("LEFT", h.time, "RIGHT", -pad, 0)
         end
     else
         h.time:SetJustifyH(at.justify)
-        h.time:SetPoint(at.point, at.from or h.bar, at.fromPoint or at.point, at.x, at.y)
+        h.time:SetPoint(at.point, h.bar, at.point, at.x, at.y)
         h.timeFrac:SetText("")
     end
 end
@@ -400,10 +401,11 @@ function CB.Create(unit, attachTo, into, opts)
     if CB.KICKABLE[h.kind] and DUI.Interrupt then
         h.kickMark = DUI.Interrupt.NewMark(h.bar)
         -- The bar's color by your interrupt (casts.kickColor). A cast that can't be
-        -- interrupted already has a color here, so that adds only the lock.
+        -- interrupted already has a color here, so that adds only the blue.
         h.look = DUI.Interrupt.NewLook(h.bar, { ownGray = true })
         marked[h] = true
     end
+    h.overlay = overlay
     -- A preview (the options' sample) only draws the test cast: it listens to nothing, and
     -- CB.Layout keeps it off the real frames.
     h.preview = opts.preview or nil
@@ -954,6 +956,7 @@ function CB.Layout(h, cfg, parentCfg)
     -- a thin bar. The inside nudge moves both.
     local spell, time = type(cfg.spell) == "table" and cfg.spell or {}, type(cfg.time) == "table" and cfg.time or {}
     h.spellCfg, h.timeCfg = spell, time
+    local aim = CB.LayoutAim(h, cfg.target)
     local lift, dx = 0, 0
     local defaults = ns.DEFAULTS[(h.kind or "") .. "Castbar"]
     local function sizeOf(t, kind)
@@ -1015,15 +1018,8 @@ function CB.Layout(h, cfg, parentCfg)
     -- Centered text sits at the middle of the whole bar, icon included, with
     -- the same room on both sides: centered past the icon it read as off.
     local room = math.max(iconLead + leftPad, rightPad)
-    -- What a text at the left end hangs off: the bar, or the room kept there for
-    -- the lock of a cast that can't be interrupted.
-    local left, leftEnd = h.bar, "LEFT"
-    if h.look and DUI.IS_RETAIL and CB.cfg.kickColor == true then
-        left = DUI.Interrupt.LayLock(h.look, h.text:GetParent(), sizeOf(spell, "spell") / CB.LOCK_TEXT, leftPad - CB.PAD, lift)
-        leftEnd = "RIGHT"
-    end
     if tPos == "left" then
-        h.timeAt = { point = "LEFT", justify = "LEFT", x = leftPad + tx, y = ty, from = left, fromPoint = leftEnd }
+        h.timeAt = { point = "LEFT", justify = "LEFT", x = leftPad + tx, y = ty }
     elseif tPos == "center" then
         h.timeAt = { point = "CENTER", justify = "CENTER", x = -iconLead / 2 + tx, y = ty }
     else
@@ -1035,8 +1031,36 @@ function CB.Layout(h, cfg, parentCfg)
     h.text:ClearAllPoints()
     h.text:SetJustifyH(sPos == "right" and "RIGHT" or sPos == "center" and "CENTER" or "LEFT")
     local timeUp = textOpt(time, "show", "time") ~= false
-    if timeUp and sPos == "left" and tPos == "right" then
-        h.text:SetPoint("LEFT", left, leftEnd, leftPad + sx, sy)
+    if aim then
+        -- Who the cast is aimed at sits at its end of the bar, inside the time,
+        -- and the spell name stops at it.
+        local aPos = textOpt(aim, "pos", "target")
+        local ax, ay = (tonumber(aim.x) or 0) + dx, (tonumber(aim.y) or 0) + lift
+        Style.SetTextSize(h.aim, sizeOf(aim, "target"))
+        Style.SetTextSize(h.aimYou, sizeOf(aim, "target"))
+        for _, fs in ipairs({ h.aim, h.aimYou }) do
+            fs:ClearAllPoints()
+            fs:SetJustifyH(string.upper(aPos))
+            if aPos == "center" then fs:SetPoint("CENTER", h.bar, "CENTER", -iconLead / 2 + ax, ay)
+            elseif aPos == "left" then
+                if timeUp and tPos == "left" then fs:SetPoint("LEFT", h.time, "RIGHT", CB.AIM_GAP + ax - dx, ay - ty)
+                else fs:SetPoint("LEFT", h.bar, "LEFT", leftPad + ax, ay) end
+            elseif timeUp and tPos == "right" then fs:SetPoint("RIGHT", h.time, "LEFT", -CB.AIM_GAP + ax - dx, ay - ty)
+            else fs:SetPoint("RIGHT", h.bar, "RIGHT", -rightPad + ax, ay) end
+        end
+        aim = aPos ~= "center" and { pos = aPos, y = ay } or nil
+    end
+    if aim and sPos ~= "center" then
+        local left, right = aim.pos == "left" and h.aim, aim.pos == "right" and h.aim
+        local ly, ry = aim.y, aim.y
+        if timeUp and not left and tPos == "left" and sPos == "right" then left, ly = h.time, ty end
+        if timeUp and not right and tPos == "right" and sPos == "left" then right, ry = h.time, ty end
+        if left then h.text:SetPoint("LEFT", left, "RIGHT", CB.AIM_GAP, sy - ly)
+        else h.text:SetPoint("LEFT", h.bar, "LEFT", leftPad + sx, sy) end
+        if right then h.text:SetPoint("RIGHT", right, "LEFT", -CB.AIM_GAP, sy - ry)
+        else h.text:SetPoint("RIGHT", h.bar, "RIGHT", -rightPad + sx, sy) end
+    elseif timeUp and sPos == "left" and tPos == "right" then
+        h.text:SetPoint("LEFT", h.bar, "LEFT", leftPad + sx, sy)
         h.text:SetPoint("RIGHT", h.time, "LEFT", -4, sy - ty)
     elseif timeUp and sPos == "right" and tPos == "left" then
         h.text:SetPoint("LEFT", h.time, "RIGHT", 4, sy - ty)
@@ -1045,12 +1069,61 @@ function CB.Layout(h, cfg, parentCfg)
         h.text:SetPoint("LEFT", h.bar, "LEFT", room - iconLead + sx, sy)
         h.text:SetPoint("RIGHT", h.bar, "RIGHT", -room + sx, sy)
     else
-        h.text:SetPoint("LEFT", left, leftEnd, leftPad + sx, sy)
+        h.text:SetPoint("LEFT", h.bar, "LEFT", leftPad + sx, sy)
         h.text:SetPoint("RIGHT", h.bar, "RIGHT", -rightPad + sx, sy)
     end
     h.text:SetWordWrap(false)
     if not h.into then Style.LayoutShell(Style.GetShell(h)) end
     CB.Refresh(h)
+end
+
+CB.AIM_GAP = 6
+CB.SAMPLE_AIM = { name = "Navani", class = "MAGE" }
+
+-- Who the cast is aimed at (<unit>Castbar.target): the name, and "You" over the
+-- same spot. Made the first time it's on. Returns its settings while it's on.
+function CB.LayoutAim(h, cfg)
+    local on = CB.KICKABLE[h.kind] and type(cfg) == "table" and textOpt(cfg, "show", "target") == true
+    h.aimCfg = on and cfg or nil
+    if on and not h.aim then
+        local media = ns.UF.MEDIA.cast[h.kind] or ns.UF.MEDIA.cast.target
+        h.aim = Style.Text(h.overlay, 11, "RIGHT", media.font)
+        h.aimYou = Style.Text(h.overlay, 11, "RIGHT", media.font)
+        h.aim:SetWordWrap(false)
+    end
+    if not h.aim then return nil end
+    if not on then
+        CB.WriteAim(h, false)
+        return nil
+    end
+    h.aimYou:SetText(YOU or DUI.L["You"])
+    DUI.Palette.Paint(h.aimYou, "SetTextColor", cfg.youColor or ns.DEFAULTS.targetCastbar.target.youColor, 1)
+    return cfg
+end
+
+-- sample: a test cast's { name, class }, false for nobody.
+function CB.WriteAim(h, sample)
+    if not h.aim then return end
+    local c = h.aimCfg
+    if not c or sample == false then
+        h.aim:SetText("")
+        h.aimYou:SetAlpha(0)
+        return
+    end
+    local color = c.color == "custom" and c.custom or nil
+    if sample then
+        DUI.CastTarget.Sample(h.aim, sample.name, sample.class, color)
+        h.aim:SetAlpha(1)
+        h.aimYou:SetAlpha(0)
+        return
+    end
+    DUI.CastTarget.Write(h.aim, h.unit, color)
+    if c.you == false then
+        h.aim:SetAlpha(1)
+        h.aimYou:SetAlpha(0)
+    else
+        DUI.CastTarget.Swap(h.aimYou, h.aim, h.unit)
+    end
 end
 
 -- A texture over the fill, cut like it: to the bar's own shell, or inside the
@@ -1106,9 +1179,10 @@ local function paintLocked(h, pal)
     end
     local o = h.lockTex
     if not o then
-        o = h.bar:CreateTexture(nil, "ARTWORK", nil, 2)
+        h.lockGate = Style.FadeGate(h.bar)
+        o = h.lockGate:CreateTexture(nil, "ARTWORK", nil, 2)
         Style.FollowFill(h.bar, o)
-        clipIn(h, o)
+        Style.SameMasks(o, h.bar:GetStatusBarTexture())
         h.lockTex = o
     end
     -- The Daylight fill is a colored picture, so tinted it would still read as the
@@ -1123,13 +1197,12 @@ local function paintLocked(h, pal)
         o:SetVertexColor(1, 1, 1, 1)
         o:SetGradient(G.Orientation(), G.Colors("CAST_LOCKED"))
     end
-    if plainOverFill then o:SetAlpha(1) else o:SetAlphaFromBoolean(ni, 1, 0) end
+    if plainOverFill then h.lockGate:SetAlpha(1) else h.lockGate:SetAlphaFromBoolean(ni, 1, 0) end
     o:Show()
 end
 
 local paintColor
 
-CB.LOCK_TEXT = 0.7 -- the lock is sized for a bar whose text is this much of its height
 
 -- The fill, then the interrupt colors over it, then the "can't interrupt" gray
 -- over both. glide: your cooldown changed mid-cast.
@@ -1728,6 +1801,7 @@ function CB.Interrupted(h)
         end
     end
     h.text:SetText(INTERRUPTED or DUI.L["Interrupted"])
+    CB.WriteAim(h, false)
     CB.SetTime(h, "")
     CB.Painted(h)
     C_Timer.After(CB.HOLD, function()
@@ -1761,6 +1835,7 @@ function CB.ShowSample(h, cast)
     local mode = timeMode(h)
     CB.SetTime(h, mode == "none" and "" or mode == "total" and "1.2 / 2.5" or "1.2")
     if h.icon then h.icon:SetTexture(cast.icon) end
+    CB.WriteAim(h, cast.aim or CB.SAMPLE_AIM)
     h.notInterruptible = nil
     -- Your interrupt back a little before the sample cast ends.
     if h.kickMark then
@@ -2306,6 +2381,7 @@ function CB.Refresh(h, glide)
     -- With the name off, a batch still shows its progress.
     if showsName(h) then h.text:SetText(name) else h.text:SetText(count or "") end
     if h.icon then h.icon:SetTexture(texture) end
+    CB.WriteAim(h)
     CB.ApplyColor(h)
     -- Sliding back under after the last cast: bring it back out.
     if h.column and h:IsShown() and h.slide.goal == 0 then h.slide:To(1) end

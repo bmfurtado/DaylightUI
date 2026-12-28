@@ -1145,7 +1145,7 @@ local function drawOurs(id, p, block, f, always, aura, track)
         drawn[id] = "own icon"
         if ns.CdmAuras then
             local text = CD.TextLook(block)
-            local holder = ns.CdmAuras.Acquire(id, item, nil, block.size, text)
+            local holder = ns.CdmAuras.Acquire(id, item, nil, block.size, text, Own.UseIcon(id, p))
             ns.CdmAuras.Over(holder, item, block.size, text)
             ns.CdmAuras.SetAmount(holder, shieldIcon(set, id), text)
             ns.CdmAuras.SetSwipe(holder, Fx.Get(p, "noDurationSwipe"), Fx.Get(p, "reverse"))
@@ -1155,7 +1155,7 @@ local function drawOurs(id, p, block, f, always, aura, track)
     elseif aura then
         if not ns.CdmAuras then return nil end
         local text = CD.TextLook(block)
-        item = ns.CdmAuras.Acquire(id, f, always, block.size, text)
+        item = ns.CdmAuras.Acquire(id, f, always, block.size, text, Own.UseIcon(id, p), block)
         ns.CdmAuras.Resize(item, block.size, text)
         ns.CdmAuras.SetAmount(item, shieldIcon(set, id), text)
         ns.CdmAuras.SetSwipe(item, Fx.Get(p, "noDurationSwipe"), Fx.Get(p, "reverse"))
@@ -1337,8 +1337,9 @@ function Rows.Update()
                 local clip = Fx.ClipGlows(p)
                 -- A cooldown with its buff over it, faded or hidden on cooldown or
                 -- while ready: while the buff is up it shows (CdmEffects), so it
-                -- needs the ups too.
-                local cdFx = knows and drawn[id] ~= nil and string.find(drawn[id], "aura and cooldown", 1, true) ~= nil
+                -- needs the ups too. So does a bar filled by the shield left.
+                local cdFx = knows and drawn[id] ~= nil
+                    and (string.find(drawn[id], "aura and cooldown", 1, true) ~= nil or byShield(set, id, block.kind))
                     and (Fx.Get(p, "onCd") ~= "show" or Fx.Get(p, "onReady") ~= "show"
                         or Fx.Get(p, "onUnusable") ~= "show" or Fx.Get(p, "onShort") ~= "show")
                 local missing = knows and Fx.Get(p, "missingGlow") == true
@@ -1453,7 +1454,7 @@ function Rows.Update()
     end
 
     -- The keybind for each icon, whatever draws it.
-    DUI.SafeCall(CD.PaintKeys, items, blocks)
+    DUI.SafeCall(CD.PaintKeys, items, blocks, closed)
 
     -- Buff up or down: the missing and up glows and "Hide while active".
     wipe(told)
@@ -1465,6 +1466,14 @@ function Rows.Update()
     for id in pairs(closedUp) do
         told[closed[id]] = true
         Fx.SetDown(closed[id], set.pieces[id], downs[id] == true, clips[id])
+    end
+    -- One closed by When ready or On cooldown Hide shows while its buff is up, so it
+    -- has to hear that too. Showing again reopens its spot.
+    for id, item in pairs(closed) do
+        if downs[id] == false and not closedUp[id] and Fx.Gone(item) then
+            told[item] = true
+            Fx.SetDown(item, set.pieces[id], false, clips[id])
+        end
     end
     Fx.EndPass(told)
     -- Done here, not above, since a buff that's down may have closed up out of items.

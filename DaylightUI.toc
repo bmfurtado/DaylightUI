@@ -12,7 +12,7 @@
 ## Category: DaylightUI
 ## X-Curse-Project-ID: 1712997
 ## X-Wago-ID: n6VYLONd
-## Version: 3.3
+## Version: 3.4
 ## IconTexture: Interface\AddOns\DaylightUI\Media\logo-64.png
 ## SavedVariables: DaylightUIDB
 ## AddonCompartmentFunc: DaylightUI_OpenOptions
@@ -52,6 +52,8 @@ Weapons.lua
 Threat.lua
 Specs.lua
 Interrupt.lua
+CastTarget.lua
+Defensives.lua
 Dodges.lua
 Spots.lua
 Dots.lua
@@ -85,6 +87,8 @@ CombatText/Kinds.lua
 CombatText/Lines.lua
 CombatText/Feed.lua
 CombatText/Page.lua
+BossTimeline.lua
+BossWarnings.lua
 Options\Registry.lua
 Options\Groups.lua
 Options\Theme.lua
@@ -94,6 +98,7 @@ Options\Nav.lua
 Options\Results.lua
 Options\Panel.lua
 Options\Home.lua
+Options\BossPage.lua
 GameMenu.lua
 Installer.lua
 InstallerDraft.lua
@@ -130,16 +135,21 @@ Tour.lua
 Character\Defaults.lua
 Character\Colors.lua
 Character\Gear.lua
+Character\GearInfo.lua
+Character\Week.lua
 Character\Stats.lua
 Character\StatText.lua
+Character\Breakpoints.lua
 Character\Window.lua
 Character\Follow.lua
 Character\Slots.lua
+Character\GearRow.lua
 Character\Model.lua
 Character\Pages\Character.lua
 Character\Pages\Pet.lua
 Character\Menus.lua
 Character\Sets.lua
+Character\StatColumn.lua
 Character\Sidebar.lua
 Character\Titles.lua
 Character\SetList.lua
@@ -177,6 +187,7 @@ Book\SpellData.lua
 Book\RetailSpells.lua
 Book\Cast.lua
 Book\Spells.lua
+Book\Groups.lua
 Book\Training.lua
 Book\Fight.lua
 Book\Window.lua
@@ -294,3 +305,15 @@ Legacy\Trees.lua
 Legacy\Window.lua
 Legacy\Options.lua
 Legacy\Module.lua
+Achievements\Defaults.lua
+Achievements\Data.lua
+Achievements\Scan.lua
+Achievements\Rows.lua
+Achievements\Detail.lua
+Achievements\Categories.lua
+Achievements\Overview.lua
+Achievements\View.lua
+Achievements\Stats.lua
+Achievements\Window.lua
+Achievements\Options.lua
+Achievements\Module.lua
