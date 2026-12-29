@@ -2783,6 +2783,18 @@ _G.UnitCreatureType = function(u)
     local x = U(u)
     if x then return x.creatureType, x.creatureTypeID end
 end
+-- Every kind of creature by id, plain at any time.
+local CREATURE_TYPES = { "Beast", "Dragonkin", "Demon", "Elemental", "Giant", "Undead", "Humanoid", "Critter",
+    "Mechanical", "Not specified", "Totem", "Non-combat Pet", "Gas Cloud" }
+_G.C_CreatureInfo = _G.C_CreatureInfo or {}
+_G.C_CreatureInfo.GetCreatureTypeIDs = function()
+    local ids = {}
+    for id in ipairs(CREATURE_TYPES) do ids[id] = id end
+    return ids
+end
+_G.C_CreatureInfo.GetCreatureTypeInfo = function(id)
+    return CREATURE_TYPES[id] and { creatureTypeID = id, name = CREATURE_TYPES[id] } or nil
+end
 -- A pet's family as the game names it, and its id (CreatureFamily: Imp 23,
 -- Voidwalker 16, Succubus 17, Felhunter 15). Refuses a missing unit.
 _G.UnitCreatureFamily = function(u)
@@ -3104,6 +3116,10 @@ end
 stub.RESTRICTED_GLOBALS = { tonumber = tonumber, tostring = tostring, type = type, math = math,
                             string = string, format = string.format, select = select }
 stub.RESTRICTED_GLOBALS.IsModifiedClick = function(action) return IsModifiedClick(action) end
+-- RestrictedEnvironment.lua: the controller's buttons down now (C_GamePad.GetDeviceMappedState).
+stub.RESTRICTED_GLOBALS.GetGamePadState = function()
+    return C_GamePad and C_GamePad.GetDeviceMappedState and C_GamePad.GetDeviceMappedState() or nil
+end
 -- RestrictedEnvironment.lua gives snippets GetShapeshiftForm directly: the form
 -- you're in by its place on the stance bar, 0 for none ([form:N] here).
 stub.RESTRICTED_GLOBALS.GetShapeshiftForm = function()
@@ -5634,7 +5650,8 @@ local function secretWhen(when, unit, mob)
     if when == "identity" then
         if not (stub.restrictions[R.PvPMatch] or stub.restrictions[R.Map]) then return false end
         local u = type(unit) == "string" and stub.units[unit]
-        return type(u) == "table" and (u.enemy == true or (type(u.reaction) == "number" and u.reaction <= 3))
+        -- identityHidden: the client hides some friendly units too, like companion pets.
+        return type(u) == "table" and (u.enemy == true or u.identityHidden == true or (type(u.reaction) == "number" and u.reaction <= 3))
     end
     -- SecretWhenUnitSpellCastRestricted (game docs): only when the unit isn't
     -- the player or their pet.
@@ -5764,7 +5781,7 @@ stub.CHARACTER_FILES = { "Defaults.lua", "Colors.lua", "Gear.lua", "GearInfo.lua
                          "List.lua", "Pages/Reputation.lua",
                          "Pages/Skills.lua", "Pages/PvP.lua", "Pages/Statistics.lua", "Pages/Currency.lua",
                          "Options.lua", "Module.lua" }
-stub.NPC_FILES = { "Defaults.lua", "Data.lua", "Shop.lua", "Train.lua", "Window.lua", "Scene.lua", "Popups.lua", "Options.lua", "Module.lua" }
+stub.NPC_FILES = { "Defaults.lua", "Data.lua", "Shop.lua", "Train.lua", "Window.lua", "Scene.lua", "Popups.lua", "Repair.lua", "Options.lua", "Module.lua" }
 stub.BOOK_FILES = { "Defaults.lua", "TalentData.lua", "RetailTrees.lua", "Arrows.lua", "Spend.lua", "Talents.lua", "RetailPage.lua", "Hero.lua", "Specs.lua", "PvpTalents.lua", "LoadoutString.lua", "Builds.lua", "Loadouts.lua", "SpellData.lua", "RetailSpells.lua", "Cast.lua", "Spells.lua", "Groups.lua", "Training.lua", "Fight.lua", "Window.lua", "Options.lua", "Module.lua" }
 stub.INSPECT_FILES = { "Defaults.lua", "Model.lua", "Gear.lua", "RetailTalents.lua", "Talents.lua", "Pvp.lua", "GuildCard.lua", "Stats.lua", "StatsPanel.lua", "Window.lua", "Options.lua", "Module.lua" }
 stub.CRAFT_FILES = { "Defaults.lua", "SkillUps.lua", "Data.lua", "Profit.lua", "Share.lua", "Spells.lua", "List.lua", "Recipe.lua", "Make.lua", "View.lua", "Key.lua", "Track.lua", "Window.lua", "Swap.lua", "Options.lua", "Module.lua" }
@@ -5776,7 +5793,7 @@ stub.ACHIEVEMENTS_FILES = { "Defaults.lua", "Data.lua", "Scan.lua", "Rows.lua", 
 stub.LEGACY_FILES = { "Defaults.lua", "Data.lua", "Progress.lua", "Challenges.lua", "Trees.lua", "Window.lua", "Options.lua", "Module.lua" }
 stub.PROCS_FILES = { "Defaults.lua", "Data.lua", "DataRetail.lua", "Alerts.lua", "Flares.lua", "Engine.lua", "Game.lua", "Sample.lua", "Options.lua", "Module.lua" }
 stub.MODULE_DIR = "DaylightUI_UnitFrames/"
-stub.ACTIONBARS_FILES = { "Defaults.lua", "Shape.lua", "Skin.lua", "Hide.lua", "Menus.lua", "Totems.lua", "Park.lua", "Paging.lua", "Buttons.lua", "Ping.lua", "RankUp.lua", "Keys.lua", "Small.lua", "PadSkin.lua", "PadBars.lua", "PadClicks.lua", "PadHud.lua", "PadWheel.lua", "Bars.lua",
+stub.ACTIONBARS_FILES = { "Defaults.lua", "Shape.lua", "Skin.lua", "Hide.lua", "Menus.lua", "Totems.lua", "Park.lua", "Paging.lua", "Buttons.lua", "Ping.lua", "RankUp.lua", "Keys.lua", "Small.lua", "PadSkin.lua", "PadBars.lua", "PadClicks.lua", "PadExtra.lua", "PadHud.lua", "PadWheel.lua", "Bars.lua",
                           "Cooldowns.lua", "BuffBars.lua", "CdmData.lua", "CdmTether.lua", "CdmSpells.lua", "CdmCustom.lua", "CdmEffects.lua", "CdmWindow.lua", "CdmRows.lua", "CdmOwn.lua",
                           "CdmAuras.lua", "CdmBars.lua", "CdmEditor.lua", "CdmCard.lua", "CdmImport.lua", "CdmSwitch.lua", "CdmGuide.lua", "Diag.lua", "Options.lua", "Module.lua" }
 stub.MODULE_FILES = { "Skyriding.lua", "Defaults.lua", "UnitFrames.lua", "UnitSpec.lua", "Colors.lua", "CastBar.lua", "Swing.lua", "HealSpells.lua", "AuraLists.lua", "Auras.lua", "AuraGroups.lua", "Indicators.lua", "Texts.lua", "Looks.lua", "Combo.lua", "Happiness.lua", "HealLook.lua", "Blizzard.lua",
@@ -5921,7 +5938,7 @@ function stub.Load(opts)
     end
     if opts.bags then
         local BG = {}
-        loadFiles("DaylightUI_Bags/", { "Defaults.lua", "Saved.lua", "Items.lua", "Search.lua", "Plugins.lua", "ItemTree.lua", "Categories.lua", "Junk.lua", "QuestNeed.lua", "Repair.lua", "Bags.lua", "Layout.lua", "Stack.lua", "Keep.lua", "Swap.lua", "Window.lua", "Move.lua", "Disenchant.lua", "Guard.lua", "Prep.lua", "Slots.lua", "Bank.lua", "Viewer.lua",
+        loadFiles("DaylightUI_Bags/", { "Defaults.lua", "Saved.lua", "Items.lua", "Search.lua", "Plugins.lua", "ItemTree.lua", "Categories.lua", "Junk.lua", "QuestNeed.lua", "Bags.lua", "Layout.lua", "Stack.lua", "Keep.lua", "Swap.lua", "Window.lua", "Move.lua", "Disenchant.lua", "Guard.lua", "Prep.lua", "Slots.lua", "Bank.lua", "Viewer.lua",
                                         "Currency.lua", "MoneyRoll.lua",
                                         "OpenClose.lua", "Options.lua", "Module.lua" }, "DaylightUI_Bags", BG)
         stub.FireEvent("ADDON_LOADED", "DaylightUI_Bags")

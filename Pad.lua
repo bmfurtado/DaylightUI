@@ -676,6 +676,7 @@ local function watchHints()
     end
     Pad.ShowHints(f)
     takenScroll()
+    Pad.TakenStop()
     C_Timer.After(Pad.HINT_EVERY, watchHints)
 end
 
@@ -773,6 +774,7 @@ local function barPage()
     if type(page) ~= "number" or page < 1 or page > Pad.BAR_PAGES then return 1 end
     return page
 end
+Pad.BarPage = barPage
 
 local lost, lostAt -- the last Daylight UI window to lose the focus, and when
 local lostWindow -- the last one that isn't a menu (Pad.Popup): the window a menu was opened over
@@ -826,19 +828,28 @@ function Pad.TriggerHeld(side)
     return Pad.Down(modKey(side))
 end
 
+-- With Daylight UI's extra buttons on (ActionBars' PadExtra.lua sets Pad.Extra),
+-- the prompt also offers L3 and R3.
+local function extraOn() return type(Pad.Extra) == "table" and Pad.Extra.On() == true end
+
 local function bindHints()
-    return {
+    local out = {
         { { key("GAMEPAD_TRIGGER_LEFT", "PADLTRIGGER"), key("GAMEPAD_TRIGGER_RIGHT", "PADRTRIGGER") }, L["Other bars"] },
-        { { key("GAMEPAD_SHOULDER_LEFT", "PADLSHOULDER"), key("GAMEPAD_SHOULDER_RIGHT", "PADRSHOULDER") },
-          string.format(L["Page %d"], page) },
-        { { keyOf("MENU_LEFT") }, clearing and L["Put on"] or L["Clear a button"] },
-        { { key("GAMEPAD_FACE_RIGHT", "PAD2") }, CANCEL or L["Cancel"] },
     }
+    if extraOn() then out[#out + 1] = { { "PADLSTICK", "PADRSTICK" }, L["Extra buttons"] } end
+    out[#out + 1] = { { key("GAMEPAD_SHOULDER_LEFT", "PADLSHOULDER"), key("GAMEPAD_SHOULDER_RIGHT", "PADRSHOULDER") },
+                      string.format(L["Page %d"], page) }
+    out[#out + 1] = { { keyOf("MENU_LEFT") }, clearing and L["Put on"] or L["Clear a button"] }
+    out[#out + 1] = { { key("GAMEPAD_FACE_RIGHT", "PAD2") }, CANCEL or L["Cancel"] }
+    return out
 end
 
 -- Where each button sits on its cross, in cells from the cross's middle:
 -- the D-pad's four on the left cross, the face buttons on the right.
 Pad.CROSS = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 }, { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } }
+-- With Daylight UI's extra buttons on, L3 left of the D-pad's up and R3 right of
+-- the face buttons' up, as on the bars: { cross (1 left, 2 right), cell }.
+Pad.EXTRA_CELLS = { L3 = { 1, { -1, 1 }, "PADLSTICK" }, R3 = { 2, { 1, 1 }, "PADRSTICK" } }
 Pad.CELL, Pad.CELL_GAP, Pad.CROSS_GAP = 30, 4, 48
 Pad.PROMPT_HOLD = 0.6 -- s the placed spell stays in view before the prompt goes
 
@@ -900,6 +911,14 @@ local function prompt()
         c:SetPoint("CENTER", p.bar, "TOPLEFT", mid + spot[1] * step, -(Pad.HINT_ICON + 4 + cross / 2) + spot[2] * step)
         p.cells[i] = c
     end
+    p.extras = {}
+    for which, spot in pairs(Pad.EXTRA_CELLS) do
+        local c = makeCell(p.bar)
+        local mid = spot[1] == 1 and (cross / 2) or (cross + Pad.CROSS_GAP + cross / 2)
+        c:SetPoint("CENTER", p.bar, "TOPLEFT", mid + spot[2][1] * step, -(Pad.HINT_ICON + 4 + cross / 2) + spot[2][2] * step)
+        c:Hide()
+        p.extras[which] = c
+    end
     p.lt, p.rt = makeGlyph(p.bar), makeGlyph(p.bar)
     p.lt:SetPoint("TOPLEFT", p.bar, "TOPLEFT", 0, 0)
     p.rt:SetPoint("TOPRIGHT", p.bar, "TOPRIGHT", 0, 0)
@@ -910,6 +929,9 @@ local function prompt()
     Pad.promptFrame = p
     return p
 end
+
+-- The set of Daylight UI's extra buttons for each bar (barOf).
+Pad.EXTRA_SETS = { [0] = "top", "left", "right", "bottom" }
 
 local function barOf() return (held("LT") and 1 or 0) + (held("RT") and 2 or 0) end
 
@@ -926,6 +948,17 @@ local function paintBar(moved)
         c.icon:SetShown(tex ~= nil)
         c:SetAlpha(slot and 1 or 0.3)   -- the top bar's face buttons hold nothing
         if c.glyph.SetInputKey then c.glyph:SetInputKey(barKey(i)) end
+    end
+    -- The extra buttons of the set the triggers pick.
+    local extra = extraOn()
+    for which, c in pairs(p.extras) do
+        c:SetShown(extra)
+        if extra then
+            local tex = Pad.Extra.Look(Pad.EXTRA_SETS[bar], which, page)
+            c.icon:SetTexture(tex)
+            c.icon:SetShown(tex ~= nil)
+            if c.glyph.SetInputKey then c.glyph:SetInputKey(Pad.EXTRA_CELLS[which][3]) end
+        end
     end
     if p.lt.SetInputKey then p.lt:SetInputKey(modKey("LT")) end
     if p.rt.SetInputKey then p.rt:SetInputKey(modKey("RT")) end
@@ -990,6 +1023,28 @@ local function pressBar(i)
     Pad.EndBind(placed)
 end
 
+-- An extra button (L3 or R3) on the set the triggers pick.
+local function pressExtra(which)
+    if not (Pad.prompt and wanted and extraOn()) or InCombatLockdown() then return false end
+    local set = Pad.EXTRA_SETS[barOf()]
+    if not Pad.Extra.Has(set, which) then return false end
+    local placed
+    if clearing then
+        placed = Pad.Extra.Clear(set, which, page) == true
+    else
+        ClearCursor()
+        wanted.pickup()
+        placed = GetCursorInfo() ~= nil and Pad.Extra.Put(set, which, page) == true
+        ClearCursor()
+    end
+    if placed then
+        paintBar()
+        DUI.Motion.Pop(Pad.prompt.extras[which].icon, 0.5)
+    end
+    Pad.EndBind(placed)
+    return true
+end
+
 local function buildBind()
     if bindOwner then return end
     bindOwner = CreateFrame("Frame", nil, UIParent)
@@ -1020,6 +1075,11 @@ local function buildBind()
         paintBar(true)
         Pad.ShowHints(Pad.prompt)
     end)
+    for _, which in ipairs({ "L3", "R3" }) do
+        local b = CreateFrame("Button", Pad.BIND_BUTTON .. which, UIParent)
+        b:RegisterForClicks("AnyDown")
+        b:SetScript("OnClick", function() pressExtra(which) end)
+    end
     for name, dir in pairs({ PREV = -1, NEXT = 1 }) do
         local b = CreateFrame("Button", Pad.BIND_BUTTON .. name, UIParent)
         b:RegisterForClicks("AnyDown")
@@ -1042,6 +1102,10 @@ function Pad.PromptKeys()
     SetOverrideBindingClick(bindOwner, true, key("GAMEPAD_SHOULDER_LEFT", "PADLSHOULDER"), Pad.BIND_BUTTON .. "PREV")
     SetOverrideBindingClick(bindOwner, true, key("GAMEPAD_SHOULDER_RIGHT", "PADRSHOULDER"), Pad.BIND_BUTTON .. "NEXT")
     SetOverrideBindingClick(bindOwner, true, keyOf("MENU_LEFT"), Pad.BIND_BUTTON .. "CLEAR")
+    if extraOn() then
+        SetOverrideBindingClick(bindOwner, true, "PADLSTICK", Pad.BIND_BUTTON .. "L3")
+        SetOverrideBindingClick(bindOwner, true, "PADRSTICK", Pad.BIND_BUTTON .. "R3")
+    end
 end
 
 function Pad.BindAction(spec)
@@ -1222,6 +1286,7 @@ function Pad.EndBind(placed)
     if not p then return end
     Pad.prompt, wanted, promptOwner, clearing = nil, nil, nil, false
     if bindOwner and not InCombatLockdown() then ClearOverrideBindings(bindOwner) end
+    if extraOn() and Pad.Extra.Rebind then DUI.SafeCall(Pad.Extra.Rebind) end   -- L3 and R3 back on theirs
     if DUI.Sound then DUI.Sound.Play(placed and "snap" or "close") end
     p.gone = true
     local wait = placed and Pad.PROMPT_HOLD or 0
@@ -1269,6 +1334,166 @@ takenScroll = function()
 end
 Pad.TakenScroll = takenScroll
 
+-- A taken box that lies over a game window without being part of it (f.padHost).
+-- The game only finds stops inside its own window, so Daylight UI wires the
+-- box's stops to each other with the game's jump targets and puts the D-pad on
+-- them. f.padHost() returns the game window while its D-pad belongs in the box,
+-- else nil; f.padReveal(stop) scrolls to a stop the D-pad lands on.
+
+local function takesPad(b)
+    if b.smartNavigationIgnoredContainerFrame then return false end
+    return b:IsObjectType("Button") or b:IsObjectType("EditBox") or b.smartNavigationCanFocus == true
+        or b:GetScript("OnMouseUp") ~= nil or b:GetScript("OnMouseDown") ~= nil
+end
+
+-- The box's stops: { frame, x, y, half its height, the scroll frame it's in }.
+local function boxStops(f)
+    local out = {}
+    local function walk(frame, scroll)
+        for _, c in ipairs({ frame:GetChildren() }) do
+            if c:IsVisible() and not c.smartNavigationIgnored and not c.smartNavigationIgnoredDontPropagate then
+                if takesPad(c) then
+                    local x, y = c:GetCenter()
+                    if x and y then out[#out + 1] = { b = c, x = x, y = y, half = (c:GetHeight() or 0) / 2, scroll = scroll } end
+                end
+                walk(c, c:IsObjectType("ScrollFrame") and c or scroll)
+            end
+        end
+    end
+    walk(f)
+    return out
+end
+
+local function inView(s)
+    if not s.scroll then return true end
+    local top, bottom = s.scroll:GetTop(), s.scroll:GetBottom()
+    return not (top and bottom) or (s.y < top and s.y > bottom)
+end
+
+-- The stop dir (1 up, -1 down) of s: the next row, nearest across. A list keeps
+-- to its own rows first; past its end come the pieces around it, and from those
+-- the list's near end, wherever it's scrolled to.
+Pad.SAME_ROW = 4
+local function rowBeside(stops, s, dir)
+    local best, by, bx
+    local function try(want, y)
+        for _, o in ipairs(stops) do
+            if o ~= s and want(o) then
+                local dy, dx = y(o), math.abs(o.x - s.x)
+                if dy > Pad.SAME_ROW and (not best or dy < by - Pad.SAME_ROW or (dy <= by + Pad.SAME_ROW and dx < bx)) then
+                    best, by, bx = o, dy, dx
+                end
+            end
+        end
+    end
+    try(function(o) return o.scroll == s.scroll end, function(o) return (o.y - s.y) * dir end)
+    if best then return best end
+    if s.scroll then
+        local _, middle = s.scroll:GetCenter()
+        if middle then try(function(o) return not o.scroll end, function(o) return (o.y - middle) * dir end) end
+        return best
+    end
+    local edge
+    for _, o in ipairs(stops) do
+        local _, middle
+        if o.scroll and o.scroll ~= s.scroll then _, middle = o.scroll:GetCenter() end
+        if middle and (middle - s.y) * dir > 0 and (not edge or (edge.y - o.y) * dir > 0) then edge = o end
+    end
+    return edge
+end
+
+local function stopRight(stops, s)
+    local best
+    for _, o in ipairs(stops) do
+        if o.scroll == s.scroll and o.x > s.x + 1 and math.abs(o.y - s.y) <= math.max(o.half, s.half)
+            and (not best or o.x < best.x) then best = o end
+    end
+    return best
+end
+
+local function jumpTo(b, name, dir, target)
+    b.padJumps = b.padJumps or {}
+    if b.padJumps[name] == target then return end
+    b.padJumps[name] = target
+    if target then SmartNavigation_AddJumpNavigationOverride(b, dir, target)
+    else SmartNavigation_ClearJumpNavigationOverridesInDirection(b, dir) end
+end
+
+-- The wires are set ahead for every stop, never as the D-pad moves: the game
+-- takes none in a fight, and these keep working through one.
+local function wireBox(f, stops)
+    local D = SMART_NAV_INPUT_DIRECTION
+    if type(D) ~= "table" or type(SmartNavigation_AddJumpNavigationOverride) ~= "function"
+        or type(SmartNavigation_ClearJumpNavigationOverridesInDirection) ~= "function" then return end
+    for _, s in ipairs(stops) do
+        local up, down, right = rowBeside(stops, s, 1), rowBeside(stops, s, -1), stopRight(stops, s)
+        jumpTo(s.b, "up", D.UP, up and up.b)
+        jumpTo(s.b, "down", D.DOWN, down and down.b)
+        jumpTo(s.b, "right", D.RIGHT, right and right.b)
+        if f.padReveal and not s.b.padReveals then
+            s.b.padReveals = true
+            local before = s.b.OnSmartNavSelect
+            s.b.OnSmartNavSelect = function(self)
+                if before then before(self) end
+                f.padReveal(self)
+            end
+        end
+    end
+end
+
+-- Keeps the D-pad on one of the box's stops while it belongs there. rewire: the
+-- box changed what it shows. aim: the stop to go to.
+local function takenStop(rewire, aim)
+    local t, nav = Pad.taken, _G.SmartNavigation
+    if not (t and t.padHost) or Pad.focused or Pad.prompt or fight or InCombatLockdown() or not t:IsVisible() then return end
+    if type(nav) ~= "table" or not (nav.SetTargetButtonForFrame and nav.GetActiveFrame) then return end
+    local at = stop()
+    local stops
+    if rewire then
+        stops = boxStops(t)
+        wireBox(t, stops)
+    end
+    local host = t.padHost()
+    if not host or nav.isCursorSuspended or nav:GetActiveFrame() ~= host then return end
+    if not aim and at and at == t.padLast and not rewire and at:IsVisible() then
+        local p = at:GetParent()
+        while p and p ~= t and not p:IsObjectType("ScrollFrame") do p = p:GetParent() end
+        local _, y = at:GetCenter()
+        if p == t or not (p and y) or inView({ scroll = p, y = y }) then return end
+    end
+    stops = stops or boxStops(t)
+    local pick, near
+    local _, wantY
+    if at and at:IsVisible() then _, wantY = at:GetCenter() end
+    for _, s in ipairs(stops) do
+        if s.b == aim then pick = s; break end
+    end
+    if not pick then
+        for _, want in ipairs({ at or false, t.padLast or false }) do
+            for _, s in ipairs(stops) do
+                if s.b == want and inView(s) then pick = pick or s end
+            end
+        end
+    end
+    if not pick then
+        -- The stop is gone or scrolled away: the nearest one in view, else the top one.
+        for _, s in ipairs(stops) do
+            if s.scroll and inView(s) then
+                local d = wantY and math.abs(s.y - wantY) or -s.y
+                if not pick or d < near then pick, near = s, d end
+            end
+        end
+        pick = pick or stops[1]
+    end
+    if not pick then return end
+    -- Told again though the D-pad is on it: the game comes back here from the
+    -- other half of its window.
+    if t.padLast ~= pick.b or at ~= pick.b then
+        t.padLast = pick.b
+        nav:SetTargetButtonForFrame(host, pick.b)
+    end
+end
+
 -- After a window shows another page, the stick follows its list.
 function Pad.Scrolls(f)
     if Pad.focused == f then f.padSearch, f.padFoot = Pad.FindParts(f) end
@@ -1291,6 +1516,8 @@ function Pad.FindParts(f)
     walk(f)
     return search, foot
 end
+
+Pad.TakenStop = takenStop
 
 local function focusGained(self)
     -- Back from the menu a prompt was picked in: the prompt keeps the keys
@@ -1331,11 +1558,13 @@ function Pad.Take(f)
     bind(f)
     Pad.ShowHints(f)
     takenScroll()
+    Pad.Settle()
 end
 
 function Pad.Release(f)
     if Pad.taken ~= f then return end
     Pad.taken = nil
+    f.padLast = nil
     if InCombatLockdown() then
         -- Bindings can't change until the fight ends, but the bar can go now.
         Pad.HideHints()
@@ -1439,6 +1668,9 @@ function Pad.Follow(frame, close, manual)
     frame:HookScript("OnHide", function(self) sync(self) end)
     if frame:IsShown() then sync(frame) end
 end
+
+-- Whether frame is one of Daylight UI's windows the game is kept informed about.
+function Pad.Followed(frame) return frame ~= nil and followed[frame] == true end
 
 -- Puts a HUD piece on the list next to the window that has the D-pad, without
 -- taking it (frame.padSecond), so LT and RT reach it. Only while a window has
@@ -1786,7 +2018,12 @@ local settling, aimAt
 local function settle()
     settling = nil
     local nav, f = _G.SmartNavigation, Pad.focused
-    if not f then return end -- aimAt waits for focus
+    if not f then
+        if not (Pad.taken and Pad.taken.padHost) then return end -- aimAt waits for focus
+        local aim = aimAt
+        aimAt = nil
+        return takenStop(true, aim)
+    end
     local aim = aimAt
     aimAt = nil
     if fight or InCombatLockdown() or type(nav) ~= "table" or not nav.RefreshButtonGroups then return end
@@ -1827,6 +2064,10 @@ end
 function Pad.Settle(aim)
     if not manager() then return end
     aimAt = aim or aimAt
+    -- The game leaves its quest log when it finds the D-pad on a hidden button,
+    -- so a taken box that just hid it moves on at once.
+    local at = Pad.taken and not Pad.focused and stop()
+    if at and at == Pad.taken.padLast and not at:IsVisible() then takenStop(false, aimAt) end
     if settling then return end
     settling = true
     C_Timer.After(0, settle)

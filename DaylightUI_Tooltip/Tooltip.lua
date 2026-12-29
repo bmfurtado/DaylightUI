@@ -725,8 +725,22 @@ function Tip.OnObject(tip)
     if Tip.Fishing() then Tip.Mute(tip, "bobber") end
 end
 
+-- Whether the unit just filled in is one in the world. Asked while the mouse is
+-- still on it: a secret owner can't say so later, once the mouse is on a button.
+function Tip.FromWorld(tip)
+    local owner = tip.GetOwner and tip:GetOwner()
+    if isSecret(owner) then return not Tip.OverUI() end
+    return owner == UIParent
+end
+
 function Tip.OnUnit(tip)
     if not skinned[tip] then return end
+    if tip == GameTooltip then
+        Tip.worldUnit = Tip.FromWorld(tip)
+        -- A list's tooltip about someone else isn't the mouse's to end.
+        Tip.underMouse = Tip.worldUnit and plain(UnitExists("mouseover")) == true
+        Tip.leftAt = nil
+    end
     -- Still dressed, so pressing Shift shows it as it is.
     if Tip.HideNow(tip) then Tip.MuteUnit(tip) end
     local unit = ns.RichRead.Unit(tip)
@@ -971,6 +985,113 @@ function Tip.OnItem(tip, data)
     if not q or q < Tip.MIN_QUALITY then return end
     local r, g, b = Tip.QualityColor(q)
     if r then Tip.Tint(tip, r, g, b) end
+end
+
+-- ---------------------------------------------------------------------
+-- The order of an item's lines (retail)
+-- ---------------------------------------------------------------------
+
+-- Retail puts the enchant above the item's effects. It reads better under
+-- them, with the upgrade track up by the item level. The game lets a line be
+-- kept off as it comes and added at another moment, so its own data stays as
+-- it is and every style gets the same order.
+local moves = setmetatable({}, { __mode = "k" })   -- tooltip -> this fill's moves
+local EFFECTS = { "ItemSpellTriggerOnEquip", "ItemSpellTriggerOnUse", "ItemSpellTriggerOnProc" }
+
+local function isEffect(line, kinds)
+    for _, name in ipairs(EFFECTS) do
+        if kinds[name] ~= nil and line.type == kinds[name] then return true end
+    end
+    local text = line.leftText
+    if type(text) ~= "string" then return false end
+    text = text:gsub("^|cn[^:]*:", ""):gsub("^|c%x%x%x%x%x%x%x%x", "")
+    return ns.RichItems.Trigger(text) ~= nil
+end
+
+-- Before the game draws an item: which lines move, and the line each one
+-- comes after. Nothing moves when any of it is secret, or on a recipe, which
+-- holds a second item.
+function Tip.PlanLines(tip, data)
+    moves[tip] = nil
+    local kinds = Enum.TooltipDataLineType
+    if not skinned[tip] or type(tip.AddLineDataText) ~= "function" or type(data) ~= "table" then return end
+    local list = data.lines
+    if DUI.IsSecret(list) or type(list) ~= "table" then return end
+    local top, upgrade, effect
+    local enchants, names = {}, 0
+    for i, line in ipairs(list) do
+        if DUI.IsSecret(line) or DUI.IsSecret(line.type) or DUI.IsSecret(line.leftText) then return end
+        local kind = line.type
+        if kind == kinds.ItemName then
+            names = names + 1
+            if names > 1 then return end
+            top = top or i
+        elseif kind == kinds.ItemLevel then
+            top = i
+        elseif kind == kinds.ItemUpgradeLevel then
+            upgrade = upgrade or i
+        elseif kind == kinds.ItemEnchantmentPermanent then
+            enchants[#enchants + 1] = i
+        elseif isEffect(line, kinds) then
+            effect = i
+        end
+    end
+    local plan
+    local function move(from, to)
+        plan = plan or { held = {}, after = {}, drawn = {} }
+        local line, at = list[from], list[to]
+        plan.held[#plan.held + 1] = line
+        plan.held[line] = from > to and "up" or "down"
+        plan.after[at] = plan.after[at] or {}
+        table.insert(plan.after[at], line)
+    end
+    if upgrade and top and upgrade > top + 1 then move(upgrade, top) end
+    for _, i in ipairs(enchants) do
+        if effect and effect > i then move(i, effect) end
+    end
+    moves[tip] = plan
+end
+
+local function drawLine(tip, plan, line)
+    if plan.drawn[line] then return end
+    plan.drawn[line] = true
+    tip:AddLineDataText(line)
+    line.lineIndex = tip:NumLines()   -- as the game stamps the lines it draws
+end
+
+-- A line that moves up is only dropped from its old place once it's drawn.
+function Tip.HoldLine(tip, line)
+    local plan = moves[tip]
+    local way = plan and plan.held[line]
+    return way == "down" or (way == "up" and plan.drawn[line] == true)
+end
+
+function Tip.LineDrawn(tip, line)
+    local plan = moves[tip]
+    if not plan then return end
+    if plan.held[line] then plan.drawn[line] = true end
+    for _, moved in ipairs(plan.after[line] or {}) do drawLine(tip, plan, moved) end
+end
+
+-- Another addon can take the line a held one was waiting for.
+function Tip.FinishLines(tip)
+    local plan = moves[tip]
+    if not plan then return end
+    moves[tip] = nil
+    for _, line in ipairs(plan.held) do
+        if plan.held[line] == "down" then drawLine(tip, plan, line) end
+    end
+end
+
+function Tip.HookLines()
+    if not DUI.IS_RETAIL then return end
+    local Tips = DUI.Tips
+    Tips.OnFill("Item", function(tip, data) DUI.SafeCall(Tip.PlanLines, tip, data) end, true)
+    for _, kind in ipairs({ "ItemUpgradeLevel", "ItemEnchantmentPermanent" }) do Tips.OnLine(kind, Tip.HoldLine, true) end
+    local function drawn(tip, line)
+        if moves[tip] then DUI.SafeCall(Tip.LineDrawn, tip, line) end
+    end
+    for _, kind in ipairs({ "None", "ItemName", "ItemLevel", unpack(EFFECTS) }) do Tips.OnLine(kind, drawn) end
 end
 
 -- ---------------------------------------------------------------------
@@ -1905,6 +2026,7 @@ function Tip.OnCleared(tip)
     end
     Tip.questLines = nil
     Tip.questData = nil
+    Tip.worldUnit, Tip.underMouse, Tip.leftAt = nil, nil, nil
     -- Either can read back secret for a world tooltip in combat. Treat unknown
     -- (nil here) as unchanged, never as a different owner.
     local owner = tip.GetOwner and plain(tip:GetOwner())
@@ -2113,13 +2235,35 @@ function Tip.OnWorldCursor()
     -- A secret owner may be anyone's (a map pin, a bag slot): with the mouse on
     -- one of the UI's frames it isn't the world's tooltip, and muting it there
     -- made it blink on every cursor update in a fight.
-    -- The fight pill is only ever a world unit's.
-    if isSecret(owner) and not pill and Tip.OverUI() then return end
+    -- The fight pill is only ever a world unit's, and so is a tooltip filled
+    -- while the mouse was on that unit (Tip.FromWorld).
+    if isSecret(owner) and not pill and not Tip.worldUnit and Tip.OverUI() then return end
     if pill then ns.RichPill.Leave() end
     if pill and cfg.fadeOut then return end
+    Tip.Leave(tip)
+end
+
+function Tip.Leave(tip)
     DUI.SafeCall(ns.TipGhost.Take, tip)
     Tip.Mute(tip, "gone")
     Tip.Park(tip)
+end
+
+-- The cursor event comes once, and a line added after it shows the tooltip
+-- again, which stops the game's fade for good. So a unit's tooltip that is
+-- still up a while after the mouse left the unit is ended here.
+Tip.STALE = 0.2      -- seconds, with the fade off
+Tip.STALE_FADE = 2   -- longer than the game's fade takes
+
+function Tip.EndStale(tip)
+    if tip ~= GameTooltip or not Tip.underMouse or muted[tip] then return end
+    if plain(UnitExists("mouseover")) ~= false then
+        Tip.leftAt = nil
+        return
+    end
+    local now = GetTime()
+    Tip.leftAt = Tip.leftAt or now
+    if now - Tip.leftAt >= (cfg.fadeOut and Tip.STALE_FADE or Tip.STALE) then Tip.Leave(tip) end
 end
 
 -- Keeps a muted tooltip at alpha 0, since the game restores the alpha itself.
@@ -2488,6 +2632,7 @@ function Tip.OnUpdate(tip)
     Tip.PaintQuestRows(tip)
     Tip.Settle(tip)
     Tip.HideArt(tip)
+    Tip.EndStale(tip)
     Tip.KeepMuted(tip)
     Tip.FadeStep(tip)
     Tip.Place(tip)
@@ -2576,7 +2721,9 @@ function Tip.Build(mod)
         local tinted = {}
         if types and types.Unit then tinted[types.Unit] = true end
         if types and types.Item then tinted[types.Item] = true end
+        Tip.HookLines()
         OnFill("All", function(tip, data)
+            DUI.SafeCall(Tip.FinishLines, tip)
             DUI.SafeCall(Tip.Skin, tip)
             DUI.SafeCall(Tip.OnData, tip, data)
             DUI.SafeCall(Tip.NoteQuests, tip, data)
