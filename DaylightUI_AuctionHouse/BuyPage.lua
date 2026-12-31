@@ -388,12 +388,7 @@ local function ensureIndex(rkey)
     if build then return end
     local n = ns.Store.Count(rkey)
     if rkey == index.rkey and n == index.n then return end
-    local keys = {}
-    local items = ns.Store.Items(rkey)
-    for key in pairs(items or {}) do
-        if not string.find(key, ":", 1, true) then keys[#keys + 1] = key end
-    end
-    local job = { rkey = rkey, keys = keys, pos = 1, runs = {}, missing = {}, late = {}, n = n }
+    local job = { rkey = rkey, keys = ns.Store.Keys(rkey), pos = 1, runs = {}, missing = {}, late = {}, n = n }
     build = job
     C_Timer.After(0, function() buildStep(job) end)
 end
@@ -1181,7 +1176,7 @@ function BP.Rebuild(keep)
     S.closeDone = nil
     local t = page.table
     t:SetRows(rowsNow(), keep)
-    if not keep and animated(t.view) then Motion.Fade(t.view, 0, 1, Motion.FAST) end
+    if not keep and animated(t.view) then Motion.FadeList(t.view, Motion.FAST) end
     BP.PaintPick()
 end
 
@@ -2180,7 +2175,7 @@ function Left.Fill(keep)
         stack:ScrollTo(at)
         stack:Ease(spots)
     elseif animated(pane) then
-        Motion.Fade(stack.scroll, 0, 1, Motion.FAST)
+        Motion.FadeList(stack.scroll, Motion.FAST)
     end
     for id, chip in pairs(pane.chips) do chip.SetOn(id == Left.mode) end
 end

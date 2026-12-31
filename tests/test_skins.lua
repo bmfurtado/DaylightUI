@@ -2632,9 +2632,12 @@ T.test("skins: the game menu's controller focus glow has no header piece and kee
     local r, g, b = glow.GlowTexture:GetVertexColor()
     T.eq(r, 0.3); T.eq(g, 0.5); T.eq(b, 1, "the saved Focus Color (blue), from the start")
     opacity = "0.6"
+    local registry = _G.CVarCallbackRegistry
+    _G.CVarCallbackRegistry = { GetCallbacksByEvent = function() return { [glow] = function() end } end }
     GameMenuFrame:Show(); glow:Show()
-    T.eq(glow:GetAlpha(), 0.6, "read again as it shows")
-    _G.GetCVar = getCVar
+    stub.skins.Kit.FitFocusGlows()   -- the game says the controller's focus moved
+    T.eq(glow:GetAlpha(), 0.6, "read again as the focus moves to it")
+    _G.GetCVar, _G.CVarCallbackRegistry = getCVar, registry
 end)
 
 -- The world map keeps its focus glow on its BorderFrame (FocusFrameParent in
@@ -4433,6 +4436,42 @@ T.test("window scale: Ctrl + wheel sizes a game window, kept and put back, never
     T.isnil(DaylightUI:Get("Skins", "windowScales").DemoGamePanel)
     _G.IsControlKeyDown = nil
     _G.UIPanelWindows.DemoGamePanel = nil
+    T.eq(#stub.errors, 0, tostring(stub.errors[1]))
+end)
+
+-- The house editor is a see-through panel over the whole screen (area "full",
+-- Blizzard_HouseEditorRegistration.lua), and the game turns a piece of decor or
+-- the house through the wheel's key binding (HOUSING_BASICDECOR_ROTATELEFT). Once
+-- the panel itself took the wheel, for Ctrl + wheel sizing, that binding never ran.
+T.test("window scale: the wheel still turns things in the house editor", function()
+    stub.Load({ game = "retail", skins = true, before = function() stub.PanelManager({}) end })
+    local turned = 0
+    stub.bindings.HOUSING_BASICDECOR_ROTATELEFT = { "MOUSEWHEELUP" }
+    stub.bindings.HOUSING_BASICDECOR_ROTATERIGHT = { "MOUSEWHEELDOWN" }
+    stub.commands = {
+        HOUSING_BASICDECOR_ROTATELEFT = function() turned = turned + 1 end,
+        HOUSING_BASICDECOR_ROTATERIGHT = function() turned = turned - 1 end,
+    }
+    local editor = CreateFrame("Frame", "HouseEditorFrame", UIParent)
+    editor:SetAllPoints(UIParent)
+    editor:Hide()
+    local overlay = CreateFrame("Frame", nil, editor) -- the game's own, under the mouse while a piece is held
+    overlay:SetAllPoints(editor)
+    UIPanelWindows.HouseEditorFrame = { area = "full", pushable = 0 }
+    local side = CreateFrame("Frame", "DemoGamePanel", UIParent)
+    UIPanelWindows.DemoGamePanel = { area = "left" }
+    stub.FireEvent("ADDON_LOADED", "Blizzard_HouseEditor")
+    stub.RunTimers()
+    ShowUIPanel(editor)
+    stub.RunTimers()
+    stub.WheelOver(overlay, 1)
+    T.eq(turned, 1, "wheel up turns it left")
+    stub.WheelOver(overlay, -1)
+    stub.WheelOver(overlay, -1)
+    T.eq(turned, -1, "wheel down turns it right")
+    T.truthy(side:IsMouseWheelEnabled(), "an ordinary window is still sized with Ctrl + wheel")
+    stub.commands = nil
+    UIPanelWindows.HouseEditorFrame, UIPanelWindows.DemoGamePanel = nil, nil
     T.eq(#stub.errors, 0, tostring(stub.errors[1]))
 end)
 
