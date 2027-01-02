@@ -474,6 +474,7 @@ function Npc.Fill(page)
     end
     page.pieces = s:End()
     Npc.LoadItems(d)
+    Npc.LoadQuests(d)
     Npc.PaintFooter()
     if roomy and said then ns.Scene.Type(said.text, d.text) end
     Npc.said = said
@@ -507,7 +508,7 @@ function Npc.Buttons()
         end
         local pending = Npc.RewardsPending()
         local off = pending or (needsChoice() and not S.choice)
-        local text = pending and (RETRIEVING_ITEM_INFO or L["Loading..."]) or off and L["Choose a reward"] or L["Complete"]
+        local text = pending and (RETRIEVING_ITEM_INFO or L["Loading..."]) or off and L["Choose a reward"] or L["Complete@@action"]
         S.pendingShown = pending
         if S.confirm and (d.cost or 0) > 0 and DUI.MoneyString then text = string.format(L["Pay %s"], DUI.MoneyString(d.cost)) end
         return { { text = text, primary = true, off = off, key = ok, onClick = Npc.Complete },
@@ -672,7 +673,7 @@ function Npc.Show(mode, data, sample)
     if sample ~= nil then S.sample = sample elseif opening then S.sample = false end
     S.mode, S.data, S.choice, S.confirm = mode, data, nil, false
     S.holdUntil, S.sentUntil = 0, 0
-    S.itemWaits = {}
+    S.itemWaits, S.questWaits = {}, {}
     S.rewardAt = now() + Npc.REWARD_WAIT
     S.loadUntil = now() + Npc.WATCH_FOR
     S.stuckAt = now() + Npc.STUCK_AFTER
@@ -862,6 +863,13 @@ function Npc.OnEvent(_, event, ...)
             Npc.shopSoon = true
             C_Timer.After(0, function() Npc.shopSoon = false; ns.Shop.Refresh() end)
         end
+    elseif event == "QUEST_DATA_LOAD_RESULT" then
+        -- Comes for any quest anywhere: only one this page asked for, once.
+        local id, ok = ...
+        if S.questWaits and S.questWaits[id] == "asked" then
+            S.questWaits[id] = "answered"
+            if ok then Npc.RefillSoon() end
+        end
     elseif event == "QUEST_ITEM_UPDATE" or event == "QUEST_LOG_UPDATE" or event == "GET_ITEM_INFO_RECEIVED"
         or event == "LEARNED_SPELL_IN_SKILL_LINE" then
         -- Late item names or prices, or a quest that became ready: re-read in place, once per
@@ -879,7 +887,7 @@ function Npc.OnEvent(_, event, ...)
 end
 
 -- Events that reach a merchant's page but change nothing on it.
-Npc.SHOP_QUIET = { QUEST_ITEM_UPDATE = true, TRAINER_UPDATE = true, TRAINER_SERVICE_INFO_NAME_UPDATE = true }
+Npc.SHOP_QUIET = { QUEST_ITEM_UPDATE = true, QUEST_DATA_LOAD_RESULT = true, TRAINER_UPDATE = true, TRAINER_SERVICE_INFO_NAME_UPDATE = true }
 
 -- The controller turned on or off with the window open: the footer's keys and the
 -- D-pad's marks on the shelf are made on a fill.
@@ -922,6 +930,22 @@ function Npc.LoadItems(d)
     if S.mode == "reward" and #(d.choices or {}) == 0 then
         for _, id in ipairs(ns.Data.LogChoiceItems(d.questID)) do ask(id) end
     end
+end
+
+-- A quest you meet for the first time has no level yet: the game answers 0 until it
+-- has loaded the quest. Ask for each one, once per page; its answer refills the page
+-- (QUEST_DATA_LOAD_RESULT). Not when handing in: that quest is in your log, and the page
+-- has its own wait for it.
+function Npc.LoadQuests(d)
+    local waits = S.questWaits
+    if S.sample or S.mode == "reward" or not d or not waits or not (C_QuestLog and type(C_QuestLog.RequestLoadQuestByID) == "function") then return end
+    local function ask(id, level)
+        if level or type(id) ~= "number" or id <= 0 or waits[id] then return end
+        waits[id] = "asked"
+        C_QuestLog.RequestLoadQuestByID(id)
+    end
+    ask(d.questID, d.level)
+    for _, q in ipairs(d.quests or {}) do ask(q.questID, q.level) end
 end
 
 -- A quest page isn't a snapshot. For its first seconds it polls the game so rewards
@@ -1035,7 +1059,7 @@ function Npc.OtherWindow()
 end
 
 Npc.LISTEN = { "GOSSIP_SHOW", "GOSSIP_CLOSED", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE",
-    "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE",
+    "QUEST_FINISHED", "QUEST_ITEM_UPDATE", "QUEST_LOG_UPDATE", "QUEST_DATA_LOAD_RESULT", "MERCHANT_SHOW", "MERCHANT_CLOSED", "MERCHANT_UPDATE",
     "MERCHANT_FILTER_ITEM_UPDATE", "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "UPDATE_INVENTORY_DURABILITY", "GET_ITEM_INFO_RECEIVED",
     "CURRENCY_DISPLAY_UPDATE", "GUILDBANK_UPDATE_MONEY", "BAG_SLOT_FLAGS_UPDATED",
     "TRAINER_SHOW", "TRAINER_CLOSED", "TRAINER_UPDATE", "TRAINER_SERVICE_INFO_NAME_UPDATE",
@@ -1128,7 +1152,7 @@ function Npc.PadKeys()
         { key = "X", label = CONTEXT_ACTION_LABEL_MULTI_BUY or L["Buy a stack"],
           when = function(b) return ns.Shop.CanStack(shopItem(b)) end,
           run = function(b) ns.Shop.Ask(shopItem(b), b) end },
-        { key = "X", label = CONTEXT_ACTION_LABEL_INSPECT or L["Inspect"],
+        { key = "X", label = CONTEXT_ACTION_LABEL_INSPECT or L["Inspect@@action"],
           when = function(b)
               local it = shopItem(b)
               return it ~= nil and not it.buyback and it.link ~= nil and C_Item and C_Item.IsDressableItemByID

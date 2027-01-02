@@ -100,10 +100,10 @@ ns.DEFAULTS = {
     levelPos = "left", levelX = 0, levelY = 0,
     threatPctPos = "outtopleft", threatPctX = 0, threatPctY = 0,
     mobTargetPos = "below", mobTargetX = 0, mobTargetY = 0,
-    debuffSpot = "above", debuffGrow = "center", debuffX = 0, debuffY = 0,
+    debuffSpot = "above", debuffGrow = "center", debuffCornerGrow = "out", debuffX = 0, debuffY = 0,
     ccSpot = "outright", ccX = 0, ccY = 0,
     defensiveSpot = "outright", defensiveX = 0, defensiveY = 0,
-    buffSpot = "above", buffGrow = "left", buffX = 0, buffY = 0,
+    buffSpot = "above", buffGrow = "left", buffCornerGrow = "out", buffX = 0, buffY = 0,
     predictHeals = true,    -- incoming heals, on the health bar
     predictAbsorbs = true,  -- shields, on the health bar
     dotTint = true, -- your DoTs' remaining damage, shaded on the health bar
@@ -123,7 +123,9 @@ ns.DEFAULTS = {
     executeSpark = false, -- ...a bright spark on the line once in range
     debuffs = true,         -- your debuffs above the bar
     debuffSize = 24,
+    debuffFilter = "mine",  -- ...or "all": yours first, then other players'
     maxDebuffs = 6,
+    maxOtherDebuffs = 4,    -- ...how many of theirs
     debuffSwipe = false,    -- ...each icon darkens like a clock as its time runs out
     comboPoints = true, -- combo points under your target's plate (rogues, cat druids)
     comboPosition = "below", -- ...under the health bar, or "above" it (the name moves up)
@@ -215,7 +217,7 @@ ns.DEFAULTS = {
         myBuffs = false, -- your own buffs and HoTs above the name
         myBuffSize = 18,
         maxMyBuffs = 4,
-        myBuffSpot = "above", myBuffGrow = "center", myBuffX = 0, myBuffY = 0,
+        myBuffSpot = "above", myBuffGrow = "center", myBuffCornerGrow = "out", myBuffX = 0, myBuffY = 0,
     },
     healthColor = "classGradient", -- class (players) and reaction, "classGradient", "gradient" by health, "custom" or "customGradient"
     healthCustom = { 0.75, 0.3, 0.28 },
